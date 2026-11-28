@@ -94,3 +94,11 @@ Sample Editing is a **dedicated planned work item after PR05 Sequencer**, not pa
 - Scenes: queue changes at the **next bar** during playback; stopped selection is immediate. **Copy Entire Scene** to a selected destination, preserving all seven tracks, notes and existing automation with overwrite protection.
 - Gate uses recorded duration and One-shot plays to sample end subject to existing voice limits; preserve PR04 chord behavior and existing X/Y step automation.
 - No song arrangement, scene chaining, new Mutate DSP, sample editor, or persistence in PR05. See `TASKS/PR05-REAL-SEQUENCER.md`.
+
+## Cross-cutting UI architecture — approved 2026-11-28
+- **Left display: SEE & UNDERSTAND.** Dedicated contextual PS1 display for information, mode status, selected/queued scenes, scene overview, waveform/sample previews, edit detail, parameter feedback, warnings, confirmations and expressive visuals.
+- **Right surface: TOUCH & PLAY.** Dedicated primary controls for playing, scene navigation, knobs, pads, Mutator and edit/action input.
+- Display information on the left rather than placing information-heavy popups over right-side controls. Allow necessary confirmation without hiding critical controls. Keep 11-inch iPad landscape full-viewport/no-scroll.
+- Scene selection should reveal a left-screen scene overview; Scene Copy shows source/destination and overwrite status there; Note Detail and other existing overlays require UX audit and retrofit.
+- Future designs and QA must check display/control separation explicitly. Existing implementation is not assumed compliant until separately updated and physically tested.
+- SCENE loop vs SONG playback is a separate planned design problem: SONG arrangement rules are not yet decided, and PR05 does not implement song chaining.
