@@ -8,7 +8,7 @@ Modular browser workspace anchored at `index.html` with Tailwind CDN, four respo
 2. Sample bank: 19 decoded audio assets with metadata and track assignments.
 3. Performance: ChordMatiK triggers assigned sample voices.
 4. Sequencer: deterministic scheduling on the Web Audio clock.
-5. Mutate: per-track or global DSP routing to be decided, with replayable automation.
+5. Mutate: PR06-approved per-track DSP routing (X Filter / Y Drive-Bitcrush) with continuous time-stamped replayable automation; not yet implemented.
 6. Persistence: portable project representation with samples, scene data and automation.
 
 ## Final audio decisions — 2026-11-27
@@ -42,3 +42,12 @@ Keep UI and audio concerns separable when implementation begins. Avoid blocking 
 - Implements Q ON/OFF as recording-time quantization, continuous overdub across bar boundaries, and note-on/off pairing (including long notes crossing loop boundaries), with per-event editing via Note Detail.
 - Queues scene switches to the next bar boundary during transport and supports whole-scene copy to selected destination with overwrite protection.
 - Preserves PR04 ChordMatiK performance, iPad multi-touch, sample assignment, and PR06 step-level X/Y automation boundaries. Contract: `TASKS/PR05-REAL-SEQUENCER.md`.
+
+
+## PR06 approved architecture boundary — design only (2026-11-29)
+- Route each track's live and sequenced sample voices through that track's shared DSP path, never a master-bus effect. Reuse shared AudioContext and keep audio-clock scheduling independent of rendering.
+- Add bounded Filter and Drive/Bitcrush processing with click-safe smoothing; document exact curves/ranges and CPU tradeoffs during implementation.
+- Extend the scene/track automation model to continuous time-stamped X/Y curves; migrate existing per-step `autoX`/`autoY` without data loss. Scene Copy and CLR AUTO must respect the new representation.
+- PLAY + REC touch-write replaces only intervals actively manipulated. Handle loop wrap, next-bar scene transitions, BPM changes and SPRING/HOLD live/replay handoff deterministically.
+- Keep the left PS1 radar passive and inexpensive; never drive audio timing from canvas or DOM. Preserve PR12 step-editing responsiveness under active DSP.
+- This is an approved technical boundary and Task Contract, not implemented code. See `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`.
