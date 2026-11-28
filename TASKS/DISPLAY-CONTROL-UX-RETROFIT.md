@@ -1,8 +1,8 @@
 # Task Contract — Display & Control UX Retrofit
 
-Status: READY FOR ANTIGRAVITY IMPLEMENTATION, pending explicit owner go-ahead.
-Repository: Harbugan/MiniMatiK. Base: current main, including merged PR05 (#8).
-Priority: NEXT, before PR06. Do not rename PR06 or PR07.
+Status: DONE — Implemented and merged in PR #12 (2026-11-28); accepted by product owner.
+Repository: Harbugan/MiniMatiK. Base: main (merged PR #12, `9952e68`).
+Priority: COMPLETED.
 Scope: UI interaction/layout refactor only. No new audio features.
 
 ## Non-negotiable product rule
