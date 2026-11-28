@@ -32,3 +32,9 @@ One focused PR at a time. Provide changes, tests performed, known limitations, p
 - Keep controls operable while presenting their feedback on the left display. Do not put information-heavy modal overlays over right-side performance controls by default.
 - Apply this rule to every future feature, UX review and Antigravity Task Contract. Explicitly assess left/right ownership, touch ergonomics, no-scroll iPad landscape layout and regressions.
 - Existing features require a separate, scoped retrofit and physical iPad QA. Do not silently rewrite application code or assume the retrofit is implemented.
+
+### Clarification — strict non-interactive left display (2026-11-28)
+- The LEFT DISPLAY is **output-only and never touch-interactive**. It has no tappable controls, buttons, editable fields, gestures or direct manipulation.
+- **ALL user input and operation takes place on the RIGHT CONTROL SURFACE**, including navigation, selection, editing, confirmation, cancellation and performance. No exceptions implied by the phrase 'primary controls'.
+- The left display only renders context, status, feedback, settings and their values, visual previews, warnings and animations in response to right-side input.
+- Any earlier language suggesting optional left-display interaction or controls is superseded by this strict rule. Apply to the existing UI retrofit and all future task contracts and QA.
