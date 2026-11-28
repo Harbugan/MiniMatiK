@@ -27,3 +27,12 @@ Treat the handed-over HTML as the visual baseline. No cosmetic redesign without 
 
 ## PS1 display — creative direction, not a finalized visual specification
 The left display is a living instrument feedback surface, not just decoration. It should react to selected mode, key/scale, chord name, modifier state, active track/scene, transport, and Mutate movement. Explore distinct graphics for Sampler, ChordMatiK, Sequencer and Mutate; optional oscilloscope/waveform visualization and a playful low-poly 3D cat mascot may be explored as concepts. Preserve readable status overlays, PS1-era low-poly aesthetics, and performance on iPad. No specific cat appearance, animation or scope has been approved.
+
+## Display & Control Philosophy — approved 2026-11-28
+**LEFT = SEE & UNDERSTAND. RIGHT = TOUCH & PLAY.** This is a product-wide UX constraint.
+- Left PS1 display owns contextual readouts, visualizations, selection previews, scene overview, copy source/destination, overwrite warnings, note detail information, confirmations and progress.
+- Right interaction surface owns tactile performance, pads, knobs, scene navigation, editing gestures and action controls.
+- Prefer contextual left-display states over floating information-heavy overlays that obscure right-hand controls. Brief safety confirmations may use a focused interaction, but must not obscure essential control context or permit destructive action without confirmation.
+- Scene knob/navigation must provide clear active scene, prospective/queued scene and scene-content overview on the left; preserve next-bar switching behavior.
+- Maintain iPad 11-inch landscape full-viewport, no-scroll, readable typography, clear touch targets and mode continuity.
+- Review all existing flows against this principle before declaring UX retrofit complete. Do not claim implementation from documentation alone.
