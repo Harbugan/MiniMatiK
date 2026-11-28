@@ -102,3 +102,9 @@ Sample Editing is a **dedicated planned work item after PR05 Sequencer**, not pa
 - Scene selection should reveal a left-screen scene overview; Scene Copy shows source/destination and overwrite status there; Note Detail and other existing overlays require UX audit and retrofit.
 - Future designs and QA must check display/control separation explicitly. Existing implementation is not assumed compliant until separately updated and physically tested.
 - SCENE loop vs SONG playback is a separate planned design problem: SONG arrangement rules are not yet decided, and PR05 does not implement song chaining.
+
+### Clarification — strict non-interactive left display (2026-11-28)
+- The LEFT DISPLAY is **output-only and never touch-interactive**. It has no tappable controls, buttons, editable fields, gestures or direct manipulation.
+- **ALL user input and operation takes place on the RIGHT CONTROL SURFACE**, including navigation, selection, editing, confirmation, cancellation and performance. No exceptions implied by the phrase 'primary controls'.
+- The left display only renders context, status, feedback, settings and their values, visual previews, warnings and animations in response to right-side input.
+- Any earlier language suggesting optional left-display interaction or controls is superseded by this strict rule. Apply to the existing UI retrofit and all future task contracts and QA.
