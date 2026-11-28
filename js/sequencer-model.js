@@ -6,6 +6,11 @@
  * step objects, per-event CRUD, and whole-scene deep cloning/copying.
  */
 import { NOTE_NAMES, STRUM_DEFAULT_MS } from './chordmatik-theory.js';
+import {
+  migrateStepAutomation,
+  stepHasAutomation,
+  cloneStepAutomationFields
+} from './mutate-automation.js';
 
 export const SCENE_COUNT = 64;
 export const TRACK_COUNT = 7;
@@ -131,6 +136,7 @@ export function createEmptyStep() {
     active: false,
     midiNotes: null,
     events: [],
+    autoPoints: [],
     autoX: null,
     autoY: null
   };
@@ -202,8 +208,7 @@ export function migrateStep(stepObj, stepIndex = 0) {
     );
   }
 
-  if (stepObj.autoX === undefined) stepObj.autoX = null;
-  if (stepObj.autoY === undefined) stepObj.autoY = null;
+  migrateStepAutomation(stepObj, safeStepIdx);
 
   return syncStepLegacyFields(stepObj);
 }
@@ -343,7 +348,7 @@ export function isSceneEmpty(scene) {
       if ((Array.isArray(st.events) && st.events.length > 0) || st.active) {
         return false;
       }
-      if (st.autoX !== null || st.autoY !== null) {
+      if (stepHasAutomation(st)) {
         return false;
       }
     }
@@ -352,12 +357,19 @@ export function isSceneEmpty(scene) {
 }
 
 /**
- * Deep-clones an entire scene (all 7 tracks, all events with fresh IDs, and X/Y automation).
+ * Deep-clones an entire scene (all 7 tracks, all events with fresh IDs, and continuous + legacy X/Y automation).
  */
 export function cloneScene(sourceScene) {
   return sourceScene.map((trackSteps, _tIdx) =>
     trackSteps.map((rawStep, sIdx) => {
-      const st = migrateStep({ ...rawStep, events: Array.isArray(rawStep.events) ? [...rawStep.events] : [] }, sIdx);
+      const autoClone = cloneStepAutomationFields(rawStep, sIdx);
+      const st = migrateStep({
+        ...rawStep,
+        events: Array.isArray(rawStep.events) ? [...rawStep.events] : [],
+        autoPoints: autoClone.autoPoints,
+        autoX: autoClone.autoX,
+        autoY: autoClone.autoY
+      }, sIdx);
       const clonedEvents = st.events.map((ev) =>
         createNoteEvent({
           midiNotes: [...ev.midiNotes],
@@ -372,8 +384,9 @@ export function cloneScene(sourceScene) {
         active: clonedEvents.length > 0,
         midiNotes: clonedEvents.length > 0 ? [...clonedEvents[0].midiNotes] : null,
         events: clonedEvents,
-        autoX: st.autoX,
-        autoY: st.autoY
+        autoPoints: autoClone.autoPoints,
+        autoX: autoClone.autoX,
+        autoY: autoClone.autoY
       };
       return stepCopy;
     })

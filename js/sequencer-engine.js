@@ -27,6 +27,12 @@ import {
   updateEventInStep
 } from './sequencer-model.js';
 
+import {
+  getAutomationScheduleWindow,
+  evaluateTrackAutomationAt,
+  trackHasAutomation
+} from './mutate-automation.js';
+
 export const SEQ_LOOKAHEAD_SEC = 0.08;
 export const SEQ_SCHEDULER_INTERVAL_MS = 20;
 export const SEQ_START_LEAD_SEC = 0.005;
@@ -35,6 +41,8 @@ export function createSequencerEngine({
   state,
   audioCtxManager,
   voiceEngine,
+  trackDspEngine = null,
+  isTrackLiveOverridden = () => false,
   setInterval: setIntervalFn = (fn, ms) => setInterval(fn, ms),
   clearInterval: clearIntervalFn = (id) => clearInterval(id),
   onVisualStep = () => {},
@@ -48,6 +56,7 @@ export function createSequencerEngine({
   let cursorStep = 0;    // Next unscheduled step position [0, 16] in currentBar
   let lastVisualStep = -1;
   let lastVisualBar = -1;
+  const trackAutoReplayActive = new Array(TRACK_COUNT).fill(false);
 
   // Active live-recorded note handles keyed by pointerId / key id
   const activeRecordings = new Map();
@@ -103,6 +112,57 @@ export function createSequencerEngine({
       sceneIndex: bar.sceneIndex,
       stepDur: bar.stepDur
     };
+  }
+
+  function getTrackBaselineXY(trackIndex) {
+    if (state.joystick?.springReturn !== false) {
+      return { x: 0, y: 0 };
+    }
+    const entry = state.joystick?.trackLiveXY?.[trackIndex];
+    return entry ? { x: entry.x || 0, y: entry.y || 0 } : { x: 0, y: 0 };
+  }
+
+  function scheduleTrackAutomationWindow(bar, trackIndex, windowStart, windowEnd) {
+    if (!trackDspEngine || !bar) return;
+    if (isTrackLiveOverridden(trackIndex)) {
+      trackAutoReplayActive[trackIndex] = false;
+      return;
+    }
+
+    const scene = state.scenes[bar.sceneIndex];
+    const trackSteps = scene?.[trackIndex];
+    if (!trackSteps) return;
+
+    const win = getAutomationScheduleWindow(trackSteps, windowStart, windowEnd);
+    const startAudioTime = bar.startTime + windowStart * bar.stepDur;
+
+    if (!win) {
+      if (trackAutoReplayActive[trackIndex]) {
+        const base = getTrackBaselineXY(trackIndex);
+        trackDspEngine.scheduleTrackMutateAt(trackIndex, base.x, base.y, startAudioTime, { anchor: false });
+        trackAutoReplayActive[trackIndex] = false;
+      }
+      return;
+    }
+
+    // Anchor or transition smoothly at the start of replay or bar boundary
+    if (!trackAutoReplayActive[trackIndex] || windowStart <= 1e-6) {
+      trackDspEngine.scheduleTrackMutateAt(
+        trackIndex,
+        win.startValue.x,
+        win.startValue.y,
+        startAudioTime,
+        { anchor: !trackAutoReplayActive[trackIndex] && windowStart <= 1e-6 }
+      );
+    }
+
+    for (let i = 0; i < win.points.length; i++) {
+      const pt = win.points[i];
+      const ptTime = bar.startTime + pt.pos * bar.stepDur;
+      trackDspEngine.scheduleTrackMutateAt(trackIndex, pt.x, pt.y, ptTime, { anchor: false });
+    }
+
+    trackAutoReplayActive[trackIndex] = true;
   }
 
   function scheduleWindowInBar(bar, windowStart, windowEnd) {
@@ -167,6 +227,13 @@ export function createSequencerEngine({
         source: 'sequencer'
       });
     }
+
+    // Schedule continuous X/Y automation on the Web Audio clock for all 7 tracks
+    if (trackDspEngine) {
+      for (let t = 0; t < TRACK_COUNT; t++) {
+        scheduleTrackAutomationWindow(bar, t, windowStart, windowEnd);
+      }
+    }
   }
 
   function tick() {
@@ -204,10 +271,13 @@ export function createSequencerEngine({
         if (state.queuedScene !== null && Number.isInteger(state.queuedScene)) {
           nextScene = ((state.queuedScene % SCENE_COUNT) + SCENE_COUNT) % SCENE_COUNT;
           state.queuedScene = null;
-          // Cancel any future outgoing sequencer voices scheduled at/after bar boundary
+          // Cancel any future outgoing sequencer voices & DSP automation at/after bar boundary
           // without cancelling already sounding One-shots or already started Gate voices.
           if (typeof voiceEngine.cancelFutureVoices === 'function') {
             voiceEngine.cancelFutureVoices(currentBar.endTime, { source: 'sequencer' });
+          }
+          if (trackDspEngine && typeof trackDspEngine.cancelFutureAutomation === 'function') {
+            trackDspEngine.cancelFutureAutomation(currentBar.endTime);
           }
         }
 
@@ -262,6 +332,11 @@ export function createSequencerEngine({
     state.currentStep = 0;
     lastVisualStep = -1;
     lastVisualBar = -1;
+    trackAutoReplayActive.fill(false);
+    if (trackDspEngine && typeof trackDspEngine.cancelFutureAutomation === 'function') {
+      trackDspEngine.cancelFutureAutomation(now);
+    }
+
     prevBar = null;
     currentBar = {
       barIndex: 0,
@@ -286,6 +361,7 @@ export function createSequencerEngine({
       timerId = null;
     }
 
+    const now = getAudioTime();
     const wasPlaying = state.isPlaying;
     state.isPlaying = false;
     state.isRecording = false;
@@ -295,6 +371,20 @@ export function createSequencerEngine({
     cursorStep = 0;
     lastVisualStep = -1;
     lastVisualBar = -1;
+    trackAutoReplayActive.fill(false);
+
+    if (trackDspEngine) {
+      if (typeof trackDspEngine.cancelFutureAutomation === 'function') {
+        trackDspEngine.cancelFutureAutomation(now ?? 0);
+      }
+      if (wasPlaying) {
+        for (let t = 0; t < TRACK_COUNT; t++) {
+          if (isTrackLiveOverridden(t)) continue;
+          const base = getTrackBaselineXY(t);
+          trackDspEngine.setTrackMutateImmediate(t, base.x, base.y);
+        }
+      }
+    }
 
     if (resetStep) {
       state.currentStep = 0;
@@ -366,11 +456,15 @@ export function createSequencerEngine({
     const pos = getMusicalPositionAt(now);
     const newStepDur = getStepDurationSec(clamped);
 
-    // Cancel future scheduled sequencer events and re-anchor current bar at `now`
+    // Cancel future scheduled sequencer events and DSP automation, then re-anchor at `now`
     const cutoff = now + 0.002;
     if (typeof voiceEngine.cancelFutureVoices === 'function') {
       voiceEngine.cancelFutureVoices(cutoff, { source: 'sequencer' });
     }
+    if (trackDspEngine && typeof trackDspEngine.cancelFutureAutomation === 'function') {
+      trackDspEngine.cancelFutureAutomation(cutoff);
+    }
+    trackAutoReplayActive.fill(false);
 
     const reanchoredStart = now - pos.stepPos * newStepDur;
     currentBar = {
@@ -518,6 +612,101 @@ export function createSequencerEngine({
     }
   }
 
+  function getCurrentAudioPosition() {
+    const now = getAudioTime();
+    if (!state.isPlaying || !currentBar || now === null) {
+      return {
+        isPlaying: false,
+        audioTime: now,
+        barIndex: 0,
+        stepPos: state.currentStep || 0,
+        sceneIndex: state.currentScene,
+        stepDur: getStepDurationSec(state.bpm)
+      };
+    }
+    const pos = getMusicalPositionAt(now);
+    return {
+      isPlaying: true,
+      audioTime: now,
+      ...pos
+    };
+  }
+
+  /**
+   * Evaluates the effective X/Y coordinates for `trackIndex` at current audio time:
+   * - If actively overridden by live touch/spring return: live coordinates.
+   * - If playing and track has recorded continuous automation: interpolated curve value.
+   * - Otherwise: track's latched HOLD baseline or neutral (0, 0) in SPRING mode.
+   */
+  function getEffectiveTrackXY(trackIndex, atAudioTime = null) {
+    if (!Number.isInteger(trackIndex) || trackIndex < 0 || trackIndex >= TRACK_COUNT) {
+      return { x: 0, y: 0, source: 'neutral' };
+    }
+    if (isTrackLiveOverridden(trackIndex)) {
+      const live = state.joystick?.trackLiveXY?.[trackIndex] || { x: state.joystick?.x || 0, y: state.joystick?.y || 0 };
+      return { x: live.x, y: live.y, source: 'live' };
+    }
+    if (state.isPlaying && currentBar) {
+      const now = Number.isFinite(atAudioTime) ? atAudioTime : getAudioTime();
+      if (now !== null) {
+        const pos = getMusicalPositionAt(now);
+        const trackSteps = state.scenes[pos.sceneIndex]?.[trackIndex];
+        const evaluated = evaluateTrackAutomationAt(trackSteps, pos.stepPos);
+        if (evaluated) {
+          return { x: evaluated.x, y: evaluated.y, source: 'auto' };
+        }
+      }
+    }
+    const base = getTrackBaselineXY(trackIndex);
+    const isNonZero = Math.abs(base.x) > 0.001 || Math.abs(base.y) > 0.001;
+    return { x: base.x, y: base.y, source: isNonZero ? 'hold' : 'neutral' };
+  }
+
+  /**
+   * Smoothly hands DSP control back to recorded automation (or track baseline)
+   * after live touch-write ends or CLR AUTO executes during playback.
+   */
+  function resyncTrackAutomation(trackIndex) {
+    if (!trackDspEngine || !Number.isInteger(trackIndex) || trackIndex < 0 || trackIndex >= TRACK_COUNT) {
+      return;
+    }
+    const now = getAudioTime();
+    if (typeof trackDspEngine.cancelFutureAutomation === 'function') {
+      trackDspEngine.cancelFutureAutomation(now ?? 0, trackIndex);
+    }
+    trackAutoReplayActive[trackIndex] = false;
+
+    if (!state.isPlaying || !currentBar || now === null) {
+      const base = getTrackBaselineXY(trackIndex);
+      trackDspEngine.setTrackMutateImmediate(trackIndex, base.x, base.y);
+      return;
+    }
+
+    const audibleBar = getAudibleBarAt(now);
+    const pos = getMusicalPositionAt(now);
+    const trackSteps = state.scenes[pos.sceneIndex]?.[trackIndex];
+    const hasAuto = trackHasAutomation(trackSteps);
+
+    if (hasAuto) {
+      const val = evaluateTrackAutomationAt(trackSteps, pos.stepPos);
+      if (val) {
+        trackDspEngine.setTrackMutateImmediate(trackIndex, val.x, val.y, 0.015);
+      }
+      // Schedule remaining automation inside the already-elapsed lookahead span
+      const aheadEnd = (audibleBar === currentBar) ? cursorStep : STEP_COUNT;
+      if (aheadEnd > pos.stepPos + 1e-4) {
+        scheduleTrackAutomationWindow(audibleBar, trackIndex, pos.stepPos, aheadEnd);
+      }
+      if (audibleBar !== currentBar && cursorStep > 1e-4) {
+        scheduleTrackAutomationWindow(currentBar, trackIndex, 0, cursorStep);
+      }
+      trackAutoReplayActive[trackIndex] = true;
+    } else {
+      const base = getTrackBaselineXY(trackIndex);
+      trackDspEngine.setTrackMutateImmediate(trackIndex, base.x, base.y, 0.015);
+    }
+  }
+
   function getDebugState() {
     return {
       isPlaying: state.isPlaying,
@@ -528,7 +717,8 @@ export function createSequencerEngine({
       currentStep: state.currentStep,
       currentBar: currentBar ? { ...currentBar } : null,
       cursorStep,
-      activeRecordingCount: activeRecordings.size
+      activeRecordingCount: activeRecordings.size,
+      trackAutoReplayActive: [...trackAutoReplayActive]
     };
   }
 
@@ -548,6 +738,9 @@ export function createSequencerEngine({
     recordNoteOff,
     finalizeAllActiveRecordings,
     getMusicalPositionAt,
+    getCurrentAudioPosition,
+    getEffectiveTrackXY,
+    resyncTrackAutomation,
     getDebugState,
     dispose
   };

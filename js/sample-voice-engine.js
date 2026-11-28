@@ -84,6 +84,9 @@ export function createSampleVoiceEngine(audioContextManager, options = {}) {
   const setIntervalFn = typeof options.setInterval === 'function' ? options.setInterval : (fn, ms) => setInterval(fn, ms);
   const clearIntervalFn = typeof options.clearInterval === 'function' ? options.clearInterval : (id) => clearInterval(id);
   const onAudioActivity = typeof options.onAudioActivity === 'function' ? options.onAudioActivity : () => {};
+  const getTrackDestination = typeof options.getTrackDestination === 'function'
+    ? options.getTrackDestination
+    : (_trackIndex, ctx) => ctx.destination;
 
   const trackPools = Array.from({ length: TRACK_COUNT }, () => createTrackPool());
   let nextVoiceId = 1;
@@ -289,7 +292,8 @@ export function createSampleVoiceEngine(audioContextManager, options = {}) {
     }
 
     source.connect(gain);
-    gain.connect(ctx.destination);
+    const destNode = getTrackDestination(trackIndex, ctx) || ctx.destination;
+    gain.connect(destNode);
 
     const voice = {
       id: nextVoiceId++,

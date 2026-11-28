@@ -8,9 +8,16 @@
  */
 import { state, DECK_MODES } from './state.js';
 import { formatSlotNumber } from './soundbank-state.js';
-import { playClick, sampleVoiceEngine, stopAllPerformanceAudio } from './audio.js';
+import { playClick, sampleVoiceEngine, trackDspEngine, stopAllPerformanceAudio } from './audio.js';
 import { updateAllHUD, startPS1Display } from './display.js';
-import { initMutate, renderMutateConfigUI, setJoystickPosition } from './mutate.js';
+import {
+  initMutate,
+  renderMutateConfigUI,
+  setJoystickPosition,
+  setJoystickVisual,
+  finalizeActiveMutateGesture,
+  syncMutatorForActiveTrack
+} from './mutate.js';
 import {
   initSequencer,
   renderSequencerGrid,
@@ -22,7 +29,10 @@ import {
   stepSceneSelection,
   updateSequencerBpm,
   closeSequencerOverlays,
-  hasOpenSequencerOverlay
+  hasOpenSequencerOverlay,
+  getSequencerClockPosition,
+  getEffectiveTrackMutateXY,
+  resyncTrackDspAutomation
 } from './sequencer.js';
 import {
   initChordMatiK,
@@ -123,8 +133,10 @@ export function renderTrackBar() {
         }
         playClick(trk.muted ? 430 : 780);
       } else {
+        finalizeActiveMutateGesture({ handoff: true });
         state.activeTrack = idx;
         state.sequencerUI.selectedEventId = null;
+        syncMutatorForActiveTrack();
         playClick(880);
       }
       renderTrackBar();
@@ -171,6 +183,7 @@ function bindGlobalControls() {
       ? 'w-2 h-2 rounded-full bg-emerald-400'
       : 'w-2 h-2 rounded-full bg-zinc-600';
     if (!state.audioEnabled) {
+      finalizeActiveMutateGesture({ handoff: false });
       stopSamplePreview();
       stopAllPerformanceAudio();
       releaseAllChordMatiKInputs();
@@ -233,12 +246,14 @@ function bindGlobalControls() {
     }
   });
 
-  // Ensure microphone tracks, sample preview, sequencer clock, and voices are always released on page leave
+  // Ensure microphone tracks, sample preview, sequencer clock, DSP, and voices are always released on page leave
   const handlePageUnload = () => {
+    finalizeActiveMutateGesture({ handoff: false });
     stopTransport(false);
     cleanupSamplerResources();
     releaseAllChordMatiKInputs();
     stopAllPerformanceAudio();
+    trackDspEngine.dispose();
   };
   window.addEventListener('pagehide', handlePageUnload);
   window.addEventListener('beforeunload', handlePageUnload);
@@ -255,8 +270,11 @@ function bootApp() {
   initChordMatiK();
   initSequencer();
   initMutate({
-    onAutomationCleared: renderSequencerGrid,
-    onAutoStepRecorded: updateSequencerStepVisual
+    onAutomationCleared: () => renderSequencerGrid(),
+    onAutoStepRecorded: updateSequencerStepVisual,
+    getClockPosition: getSequencerClockPosition,
+    getEffectiveTrackXY: getEffectiveTrackMutateXY,
+    onTrackDspHandoff: resyncTrackDspAutomation
   });
 
   renderTrackBar();
@@ -265,8 +283,11 @@ function bootApp() {
   renderSequencerGrid();
   renderMutateConfigUI();
   switchDeckMode(0);
-  setJoystickPosition(0, 0);
-  startPS1Display();
+  setJoystickPosition(0, 0, { applyDsp: false });
+  startPS1Display({
+    getActiveTrackEffectiveXY: getEffectiveTrackMutateXY,
+    onReplayVisualXY: (x, y) => setJoystickVisual(x, y, { syncReadout: false })
+  });
 }
 
 if (document.readyState === 'loading') {

@@ -7,9 +7,14 @@
  * Note Detail event list, Copy Scene source/destination preview & overwrite warnings.
  */
 import { state, DECK_MODES, ROOT_NOTES } from './state.js';
-import { audioCtxManager, playClick, sampleVoiceEngine, stopAllPerformanceAudio } from './audio.js';
+import { audioCtxManager, playClick, sampleVoiceEngine, trackDspEngine, stopAllPerformanceAudio } from './audio.js';
 import { updateAllHUD, updateVisualStepHUD } from './display.js';
-import { setJoystickPosition } from './mutate.js';
+import {
+  isTrackLiveOverridden,
+  finalizeActiveMutateGesture,
+  syncMutatorForActiveTrack
+} from './mutate.js';
+import { stepHasAutomation } from './mutate-automation.js';
 import {
   SCENE_COUNT,
   STEP_COUNT,
@@ -193,7 +198,7 @@ function ensureSequencerGridBuilt() {
     badgeEl.className = 'hidden';
 
     const autoDotEl = document.createElement('span');
-    autoDotEl.className = 'w-1.5 h-1.5';
+    autoDotEl.className = 'seq-auto-dot w-1.5 h-1.5 rounded-full';
 
     topRow.appendChild(ledEl);
     topRow.appendChild(badgeEl);
@@ -220,7 +225,7 @@ function ensureSequencerGridBuilt() {
       lastBadgeClass: 'hidden',
       lastBadgeText: '',
       lastBadgeTitle: '',
-      lastAutoClass: 'w-1.5 h-1.5',
+      lastHasAuto: '0',
       lastAutoTitle: ''
     };
 
@@ -286,7 +291,7 @@ function updateStepButtonVisual(i) {
   const isPlayhead = state.isPlaying && state.currentStep === i;
   const isSelected = state.sequencerUI.selectedStep === i;
   const isQuarter = i % 4 === 0;
-  const hasAuto = stepData.autoX !== null || stepData.autoY !== null;
+  const hasAuto = stepHasAutomation(stepData);
 
   const btnClass = `seq-step-btn hw-btn h-13 sm:h-14 rounded-xl font-mono-tech text-xs font-extrabold flex flex-col items-center justify-between p-1.5 cursor-pointer border ${
     isActive
@@ -335,13 +340,11 @@ function updateStepButtonVisual(i) {
     slot.lastBadgeTitle = badgeTitle;
   }
 
-  const autoClass = hasAuto
-    ? 'w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_4px_#34d399]'
-    : 'w-1.5 h-1.5';
+  const hasAutoFlag = hasAuto ? '1' : '0';
   const autoTitle = hasAuto ? 'Recorded X/Y Automation' : '';
-  if (slot.lastAutoClass !== autoClass) {
-    slot.autoDotEl.className = autoClass;
-    slot.lastAutoClass = autoClass;
+  if (slot.lastHasAuto !== hasAutoFlag) {
+    slot.btn.dataset.hasAuto = hasAutoFlag;
+    slot.lastHasAuto = hasAutoFlag;
   }
   if (slot.lastAutoTitle !== autoTitle) {
     if (autoTitle) {
@@ -386,34 +389,24 @@ function updateSequencerPlayhead(stepIndex, autoChanged = false) {
 }
 
 function handleVisualStep({ stepIndex, sceneIndex }) {
-  const sceneTracks = state.scenes[sceneIndex];
-  if (!sceneTracks) return;
-  const activeTrackStep = sceneTracks[state.activeTrack][stepIndex];
-
-  // Preserve PR06-boundary step-level X/Y automation record & replay on active track
-  let autoChanged = false;
-  if (state.isRecording && state.joystick.isDragging) {
-    const hadAuto = activeTrackStep.autoX !== null || activeTrackStep.autoY !== null;
-    activeTrackStep.autoX = state.joystick.x;
-    activeTrackStep.autoY = state.joystick.y;
-    autoChanged = !hadAuto;
-  } else if (!state.joystick.isDragging && activeTrackStep.autoX !== null && activeTrackStep.autoY !== null) {
-    setJoystickPosition(activeTrackStep.autoX, activeTrackStep.autoY);
-  }
-
-  updateSequencerPlayhead(stepIndex, autoChanged);
-  updateVisualStepHUD({ stepIndex, sceneIndex, autoChanged });
+  // Continuous X/Y automation record & Web Audio-clock replay are handled in
+  // js/mutate.js and js/sequencer-engine.js; visual step ticks only update playhead.
+  updateSequencerPlayhead(stepIndex, false);
+  updateVisualStepHUD({ stepIndex, sceneIndex, autoChanged: false });
 }
 
 export const sequencerEngine = createSequencerEngine({
   state,
   audioCtxManager,
   voiceEngine: sampleVoiceEngine,
+  trackDspEngine,
+  isTrackLiveOverridden,
   onVisualStep: handleVisualStep,
   onSceneChanged: () => {
     renderSequencerGrid();
     if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
     if (state.sequencerUI.copyOverlayOpen) renderCopySceneOverlay();
+    syncMutatorForActiveTrack();
     updateAllHUD();
   },
   onRecordingUpdated: () => {
@@ -758,13 +751,24 @@ export function startTransport() {
 }
 
 export function stopTransport(resetStep = true) {
+  finalizeActiveMutateGesture({ handoff: false });
   sequencerEngine.stop(resetStep);
-  if (!state.joystick.isDragging && state.joystick.springReturn) {
-    setJoystickPosition(0, 0);
-  }
+  syncMutatorForActiveTrack();
   updateTransportIndicators();
   renderSequencerGrid();
   updateAllHUD();
+}
+
+export function getSequencerClockPosition() {
+  return sequencerEngine.getCurrentAudioPosition();
+}
+
+export function getEffectiveTrackMutateXY(trackIndex = state.activeTrack) {
+  return sequencerEngine.getEffectiveTrackXY(trackIndex);
+}
+
+export function resyncTrackDspAutomation(trackIndex = state.activeTrack) {
+  sequencerEngine.resyncTrackAutomation(trackIndex);
 }
 
 export function toggleQuantize() {
@@ -1072,6 +1076,9 @@ export function initSequencer() {
 
   document.getElementById('btnLiveRec').addEventListener('click', () => {
     const nextRec = !state.isRecording;
+    if (!nextRec) {
+      finalizeActiveMutateGesture({ handoff: true });
+    }
     sequencerEngine.setRecording(nextRec);
     playClick(state.isRecording ? 1280 : 520);
     updateTransportIndicators();

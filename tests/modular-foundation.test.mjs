@@ -92,7 +92,7 @@ test('entry point moved to index.html and all local CSS/JS references exist', ()
 test('ES module dependency graph under js/ has valid imports and zero circular dependencies', () => {
   const jsDir = path.join(REPO_ROOT, 'js');
   const jsFiles = listFiles(jsDir, '.js');
-  assert.equal(jsFiles.length, 16, 'Expected 16 ES modules under js/ (12 PR03 + 2 PR04 + 2 PR05)');
+  assert.equal(jsFiles.length, 18, 'Expected 18 ES modules under js/ (12 PR03 + 2 PR04 + 2 PR05 + 2 PR06)');
 
   const cmSource = fs.readFileSync(path.join(jsDir, 'chordmatik.js'), 'utf8');
   assert.doesNotMatch(cmSource, /playMutatedVoice|createOscillator/, 'ChordMatiK must never use legacy oscillator playback');
