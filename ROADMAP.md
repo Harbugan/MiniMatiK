@@ -67,3 +67,9 @@ See DECISIONS.md. PR numbering is provisional and may be refined before each con
 - **PLANNED — Existing UI retrofit:** Audit and progressively relocate information-heavy right-side overlays and contextual feedback into left-display states. Include scene selection/overview, scene copy, note detail, sampler/soundbank, ChordMatiK and Mutator. Preserve existing functionality and touch access; separate focused implementation PR(s), owner authorization and iPad QA required.
 - **PLANNED — Scene/Song playback design:** Scene loops versus a user-defined song arrangement; song sequencing/chaining is not part of PR05 and needs explicit product design before implementation.
 - **PR05 / GitHub PR #8 QA:** Owner reports 23/23 physical iPad tests PASS, zero FAIL, with two nonblocking UX observations: missing Scene/Song selection and display/control overlay placement. QA approval is not an automatic merge authorization. Update implementation status after merge verification.
+
+### Clarification — strict non-interactive left display (2026-11-28)
+- The LEFT DISPLAY is **output-only and never touch-interactive**. It has no tappable controls, buttons, editable fields, gestures or direct manipulation.
+- **ALL user input and operation takes place on the RIGHT CONTROL SURFACE**, including navigation, selection, editing, confirmation, cancellation and performance. No exceptions implied by the phrase 'primary controls'.
+- The left display only renders context, status, feedback, settings and their values, visual previews, warnings and animations in response to right-side input.
+- Any earlier language suggesting optional left-display interaction or controls is superseded by this strict rule. Apply to the existing UI retrofit and all future task contracts and QA.
