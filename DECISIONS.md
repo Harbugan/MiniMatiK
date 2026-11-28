@@ -152,3 +152,9 @@ The supplied HTML fills empty slots with predefined labels and plays oscillators
 - Scene Copy should present source, destination and overwrite warning on the left while actions remain accessible on the right.
 - This is a binding UX requirement for all future design decisions, contracts and acceptance tests; retrofit existing functionality through separate approved PR(s).
 - Scene-only versus full-song playback is an identified missing capability. SONG arrangement/chaining remains **OPEN FOR DESIGN**, not approved implementation scope and not a PR05 release blocker.
+
+### Clarification — strict non-interactive left display (2026-11-28)
+- The LEFT DISPLAY is **output-only and never touch-interactive**. It has no tappable controls, buttons, editable fields, gestures or direct manipulation.
+- **ALL user input and operation takes place on the RIGHT CONTROL SURFACE**, including navigation, selection, editing, confirmation, cancellation and performance. No exceptions implied by the phrase 'primary controls'.
+- The left display only renders context, status, feedback, settings and their values, visual previews, warnings and animations in response to right-side input.
+- Any earlier language suggesting optional left-display interaction or controls is superseded by this strict rule. Apply to the existing UI retrofit and all future task contracts and QA.
