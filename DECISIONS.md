@@ -111,9 +111,9 @@
 - Non-destructive editing ranges and controls; default One-shot/Gate and Tape/Stretch modes, Gate note-off and looping behavior, time-stretch quality, and performance constraints.
 - ChordMatiK implementation tuning: exact scale-derived seventh/ninth voicing tests, Gate envelope timing, sample root-pitch reference and touch threshold. Smart Chord Priority is approved; these tuning items are not permission to change its behavior.
 - Scene transition, chaining, song mode, and scene copy rules.
-- X/Y parameter mappings, per-track vs global effect scope, automation granularity and overwrite rules.
+- PR06 X/Y mapping, scope, automation and overwrite rules are RESOLVED in the 2026-11-29 section below; exact safe DSP curves/ranges remain engineering tuning.
 - Local project format, storage quota, export/import behavior.
-- Whether SPRING/HOLD remains a user-facing feature.
+- PR06 retains both SPRING and HOLD (resolved 2026-11-29).
 
 ## Prototype discrepancies (not decisions)
 The supplied HTML fills empty slots with predefined labels and plays oscillators. Its demo-kit button is prototype behavior and must not be mistaken for approval of factory sounds.
@@ -152,3 +152,13 @@ The supplied HTML fills empty slots with predefined labels and plays oscillators
 - Scene Copy should present source, destination and overwrite warning on the left while actions remain accessible on the right.
 - This is a binding UX requirement for all future design decisions, contracts and acceptance tests; retrofit existing functionality through separate approved PR(s).
 - Scene-only versus full-song playback is an identified missing capability. SONG arrangement/chaining remains **OPEN FOR DESIGN**, not approved implementation scope and not a PR05 release blocker.
+
+## Approved — PR06 Mutator DSP & Automation (2026-11-29)
+- X controls Filter; Y controls Drive/Bitcrush. Safe ranges and curves are engineering tuning, not extra effect selection.
+- DSP is per-track; never mutate the entire master mix. Both live and sequenced voices on a track are processed.
+- Record continuous, time-stamped X/Y gestures with sub-step resolution and Web Audio-clock replay; migrate legacy step-level data safely.
+- PLAY + REC touch-write overwrites automation only during active joystick manipulation; untouched intervals and note events remain. CLR AUTO clears only the selected track in the active scene.
+- Keep SPRING (return to center) and HOLD (latch last live position). Replay must remain authoritative outside live gesture overrides; record SPRING return when recording.
+- Left display shows a lively PS1 radar and effect feedback but is strictly non-interactive. All actions remain on the right.
+- Performance and sequencer step-editing responsiveness are explicit PR06 regression gates following earlier PR12 observations.
+- Design/contract approved; implementation and merge are not authorized. Contract: `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`.
