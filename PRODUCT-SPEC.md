@@ -76,7 +76,7 @@ Four modifier controls: **7TH**, **SUS4**, **9TH**, and **STRUM**, arranged **ab
 16 steps per track, 7 tracks per scene, up to 64 scenes. Manual step plotting and live recording via PLAY + REC. Scene and track context must remain obvious. Song arrangement behavior is not yet decided.
 
 ## Mutate
-Always-visible round X/Y analog stick; spring-return/hold options appear in the prototype. A dedicated MUTATE mode configures axis targets. Live movement should alter audio, and movement under REC should be stored and replayed with the sequence. CLR AUTO clears automation for the selected track and scene. Automation resolution and parameter mapping remain open.
+Always-visible round X/Y analog stick; spring-return/hold options appear in the prototype. A dedicated MUTATE mode configures axis targets. Live movement should alter audio, and movement under REC should be stored and replayed with the sequence. CLR AUTO clears automation for the selected track and scene. PR06-approved mapping: X = Filter, Y = Drive/Bitcrush; per-track DSP; continuous time-stamped recording and replay; touch-write overwrite only while manipulating the joystick; CLR AUTO clears selected track in active scene; SPRING and HOLD retained. Exact safe DSP ranges are engineering tuning. See PR06 contract.
 
 ## Display
 Context-sensitive PS1-style low-poly display showing active mode, track, scene, playback/record state, chords, and soundbank information.
@@ -102,3 +102,11 @@ Sample Editing is a **dedicated planned work item after PR05 Sequencer**, not pa
 - Scene selection should reveal a left-screen scene overview; Scene Copy shows source/destination and overwrite status there; Note Detail and other existing overlays require UX audit and retrofit.
 - Future designs and QA must check display/control separation explicitly. Existing implementation is not assumed compliant until separately updated and physically tested.
 - SCENE loop vs SONG playback is a separate planned design problem: SONG arrangement rules are not yet decided, and PR05 does not implement song chaining.
+
+
+### PR06 Mutator — approved design (2026-11-29)
+- X Filter / Y Drive-Bitcrush with musically useful bounded curves; per-track processing of live and sequenced user samples, not global master processing.
+- Continuous gesture automation at sub-step resolution, recorded with PLAY + REC and replayed against the audio clock. Touch-write replaces only actively manipulated intervals; notes and untouched automation remain.
+- SPRING returns the live stick to center; HOLD retains its last position. CLR AUTO clears both axes for the active track/scene only. Scene Copy preserves automation.
+- Passive PS1 radar and effect feedback on the left; all touch controls on the right. iPad responsiveness and live step editing are release gates.
+- Approved specification, not an implemented feature. See `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`.

@@ -1,6 +1,6 @@
 # MiniMatik Roadmap
 
-**Current checkpoint: 2026-11-28.** GitHub `main` is the implementation source of truth. Statuses: PLANNED / DESIGN / IN PROGRESS / QA / DONE. Roadmap approval does not authorize code changes or merges.
+**Current checkpoint: 2026-11-29.** GitHub `main` is the implementation source of truth. Statuses: PLANNED / DESIGN / IN PROGRESS / QA / DONE. Roadmap approval does not authorize code changes or merges.
 
 ## Current status — authoritative overview
 
@@ -12,7 +12,7 @@
 | PR04 — ChordMatiK Audio Engine | DONE | Merged; user-reported physical iPad musical QA (five PASS areas). |
 | PR05 — Real Sample Sequencer | DONE | GitHub PR #8 merged to `main` 2026-11-28; owner reports 23/23 physical iPad QA PASS, 0 FAIL. |
 | PR12 — Display & Control UX Retrofit | DONE | GitHub PR #12 merged to `main` 2026-11-28; strictly passive left display & right-only controls accepted by owner. |
-| PR06 — Mutator DSP & Automation | DESIGN / PLANNED | Highest-priority next work item; draft prep in `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md` awaiting design sign-off before implementation. |
+| PR06 — Mutator DSP & Automation | DESIGN APPROVED / HANDOVER READY | Six product decisions approved 2026-11-29; finalized contract in `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`. No implementation or merge authorized. |
 | Scene / Song Mode | DESIGN PENDING | Dedicated scope; not part of PR05. Order relative to Sample Editing to be confirmed. |
 | Sample Editing | DESIGN PENDING | Dedicated post-PR05 work; non-destructive Trim, Pitch, Volume, Reverse. Identifier TBD. |
 | PR07 — Persistence & Polish | PLANNED | Local save/load, portable samples, regression and visual polish; assess early minimum save/load due to data-loss risk. |
@@ -26,7 +26,7 @@
 
 ## Immediate priority — PR06 Mutator DSP & Automation
 
-**Next deliverable:** Resolve open design decisions in `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md` (effect mapping, per-track vs. global DSP scope, continuous vs. step automation granularity, overwrite behavior, and `SPRING`/`HOLD` status), finalize the Task Contract, and obtain explicit owner authorization before implementation.
+**Next deliverable:** Hand off the approved PR06 contract to Antigravity after explicit implementation authorization. Approved: X Filter, Y Drive/Bitcrush, per-track DSP, continuous time-stamped automation, touch-write overdub, active track/scene CLR AUTO, SPRING/HOLD and passive PS1 radar. Include PR12 responsiveness/step-editing regression checks. No code or merge authorized by documentation approval.
 
 ## Planned sequence after PR06
 1. **Scene / Song Mode:** Design scene looping versus user-defined scene chaining/arrangement and switching UX. No implementation commitment yet.
