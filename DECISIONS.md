@@ -143,3 +143,12 @@ The supplied HTML fills empty slots with predefined labels and plays oscillators
 - **Duration:** Record note-on and note-off to preserve actual note length; Gate playback follows recorded hold duration, One-shot retains natural sample-end semantics subject to voice rules.
 - **Scene Copy:** Copy the **entire scene**, including all seven tracks, note events, and existing automation, to a selected destination. Prevent accidental overwrites.
 - **Scope:** PR05 replaces legacy SEQ-16 oscillator and setInterval scheduling with user-sample audio-clock playback. Song arrangement/chaining, continuous Mutate DSP automation, Sample Editing and persistence remain separate. Implementation requires a separate authorization; contract: `TASKS/PR05-REAL-SEQUENCER.md`.
+
+## Approved — Product-wide display/control philosophy (2026-11-28)
+- **LEFT DISPLAY = SEE & UNDERSTAND. RIGHT CONTROL SURFACE = TOUCH & PLAY.** Apply across the entire instrument, including existing and future modes.
+- Left display presents context, scene overview, queued/active selections, sample/waveform and parameter feedback, note details, status, visualizations, warnings and confirmations.
+- Right surface remains the primary touch/performance/control area: pads, knobs, navigation, Mutator and editing gestures. Information-heavy popups must not unnecessarily obscure it.
+- Turning/changing the scene selector should reveal an informative scene overview on the left; preserve PR05 next-bar scene queueing and stopped immediate switching.
+- Scene Copy should present source, destination and overwrite warning on the left while actions remain accessible on the right.
+- This is a binding UX requirement for all future design decisions, contracts and acceptance tests; retrofit existing functionality through separate approved PR(s).
+- Scene-only versus full-song playback is an identified missing capability. SONG arrangement/chaining remains **OPEN FOR DESIGN**, not approved implementation scope and not a PR05 release blocker.
