@@ -1,12 +1,13 @@
 /**
- * MiniMatik — Mode 04 Mutate & Persistent Analog X/Y Joystick
+ * MiniMatik — Mode 04 Mutate & Persistent Analog X/Y Joystick (Right Control Surface)
  *
- * Handles X/Y axis target configuration, joystick pointer interaction,
- * spring/hold toggle, live motion automation capture, and CLR AUTO.
+ * Handles X/Y axis target configuration, joystick pointer interaction (relocated
+ * to the Right Control Surface), spring/hold toggle, live motion automation
+ * capture, and CLR AUTO. Live readouts and 2D radar display on the Left Display.
  */
 import { state } from './state.js';
 import { playClick } from './audio.js';
-import { updateAllHUD } from './display.js';
+import { updateAllHUD, syncLiveJoystickReadout } from './display.js';
 
 let joystickWell = null;
 let joystickCap = null;
@@ -28,30 +29,25 @@ export function setJoystickPosition(nx, ny) {
     cap.style.transform = `translate(${nx * maxTravelPx}px, ${-ny * maxTravelPx}px)`;
   }
 
-  const xStr = (nx >= 0 ? '+' : '') + nx.toFixed(2);
-  const yStr = (ny >= 0 ? '+' : '') + ny.toFixed(2);
-  document.getElementById('joyCoordsLabel').textContent = `X:${xStr} Y:${yStr}`;
-  document.getElementById('hudXyReadout').textContent = `${xStr} / ${yStr}`;
+  syncLiveJoystickReadout(nx, ny);
 }
 
 export function renderMutateConfigUI() {
   document.querySelectorAll('.x-target-btn').forEach(btn => {
     const active = btn.dataset.xTarget === state.joystick.xTarget;
     btn.className = active
-      ? 'x-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-cyan-500 text-black'
-      : 'x-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
+      ? 'x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-cyan-500 text-black'
+      : 'x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
   });
 
   document.querySelectorAll('.y-target-btn').forEach(btn => {
     const active = btn.dataset.yTarget === state.joystick.yTarget;
     btn.className = active
-      ? 'y-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-amber-400 text-black'
-      : 'y-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
+      ? 'y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-amber-400 text-black'
+      : 'y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
   });
 
-  const shortX = state.joystick.xTarget.split(' ')[0];
-  const shortY = state.joystick.yTarget.split(' ')[0];
-  document.getElementById('joyTargetSummary').textContent = `X:${shortX} / Y:${shortY}`;
+  updateAllHUD();
 }
 
 function handleJoystickPointer(clientX, clientY) {
@@ -140,18 +136,33 @@ export function initMutate({ onAutomationCleared } = {}) {
   });
 
   const handleClearAuto = () => clearTrackAutomation(onAutomationCleared);
-  document.getElementById('btnMutateClearAuto').addEventListener('click', handleClearAuto);
-  document.getElementById('btnFooterClrAuto').addEventListener('click', handleClearAuto);
+  const mutateClearBtn = document.getElementById('btnMutateClearAuto');
+  const footerClearBtn = document.getElementById('btnFooterClrAuto');
+  if (mutateClearBtn) mutateClearBtn.addEventListener('click', handleClearAuto);
+  if (footerClearBtn) footerClearBtn.addEventListener('click', handleClearAuto);
+
+  const centerBtn = document.getElementById('btnMutateCenter');
+  if (centerBtn) {
+    centerBtn.addEventListener('click', () => {
+      setJoystickPosition(0, 0);
+      playClick(720);
+      updateAllHUD();
+    });
+  }
 
   // Joystick Spring/Hold Toggle
   const joyHoldBtn = document.getElementById('btnJoyHoldToggle');
-  joyHoldBtn.addEventListener('click', () => {
-    state.joystick.springReturn = !state.joystick.springReturn;
-    joyHoldBtn.textContent = state.joystick.springReturn ? 'SPRING' : 'HOLD';
-    joyHoldBtn.classList.toggle('text-amber-300', !state.joystick.springReturn);
-    if (state.joystick.springReturn && !state.joystick.isDragging) {
-      setJoystickPosition(0, 0);
-    }
-    playClick(820);
-  });
+  if (joyHoldBtn) {
+    joyHoldBtn.addEventListener('click', () => {
+      state.joystick.springReturn = !state.joystick.springReturn;
+      joyHoldBtn.textContent = state.joystick.springReturn ? 'SPRING' : 'HOLD';
+      joyHoldBtn.classList.toggle('text-amber-300', !state.joystick.springReturn);
+      joyHoldBtn.classList.toggle('border-amber-400/70', !state.joystick.springReturn);
+      if (state.joystick.springReturn && !state.joystick.isDragging) {
+        setJoystickPosition(0, 0);
+      }
+      playClick(820);
+      updateAllHUD();
+    });
+  }
 }

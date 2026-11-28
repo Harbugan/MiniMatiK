@@ -62,6 +62,7 @@ export function createInitialState() {
       overlayMode: null, // null | 'acquire' | 'record' | 'assign' | 'clear' | 'decoding'
       targetSlot: 0,
       isDecoding: false,
+      decodingFileName: '',
       pendingImportSlot: null,
       previewSlot: null,
       recordStatus: 'idle', // 'idle' | 'requesting' | 'recording' | 'stopping'
@@ -73,6 +74,7 @@ export function createInitialState() {
     // Sequencer PR05 UI state
     sequencerUI: {
       selectedStep: 0,
+      selectedEventId: null,
       detailOpen: false,
       copyOverlayOpen: false,
       copyDestScene: 1,

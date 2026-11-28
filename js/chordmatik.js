@@ -285,6 +285,7 @@ export function triggerChordMatiKPad(degreeIdx, el = null, { pointerId = null, i
     voicingEl.textContent = `VOICING: ${triggerData.calloutLabel}`;
   }
   showChordCallout(calloutText);
+  updateAllHUD();
 
   // PR05 Live Overdub: records one event per pad trigger with exact absolute MIDI pitches
   // (never duplicates STRUM/arp internal notes; unaffected by subsequent KEY/SCALE changes).
@@ -510,6 +511,7 @@ export function initChordMatiK() {
       if (lbl && (!trk || trk.voiceMode !== 'MONO')) {
         lbl.textContent = `${state.chordmatik.strumMs}ms`;
       }
+      updateAllHUD();
     });
   }
 

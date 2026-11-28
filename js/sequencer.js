@@ -1,15 +1,10 @@
 /**
  * MiniMatik — Mode 03 SEQ-16 Grid, Real Sample Sequencer UI & Transport Controls (PR05)
  *
- * Replaces legacy SEQ-16 oscillator and setInterval playback with Web Audio-clock
- * scheduling of each track's assigned user sample via sampleVoiceEngine.
- *
- * Supports:
- * - 64 scenes x 7 tracks x 16 steps with multiple independent note/chord events per step
- * - Live REC Q ON/OFF, continuous overdub across bar boundaries, and note-on/off duration
- * - Tap-to-toggle default step + Note Detail overlay (never flattens multi-event steps)
- * - Next-bar queued scene switching while playing; immediate switch while stopped
- * - Copy Entire Scene (all 7 tracks + notes + X/Y automation) with overwrite protection
+ * Right Control Surface owns the always-visible 16-step grid, toolbar, compact
+ * non-blocking Note Detail & Copy Scene contextual dock, and Transport controls.
+ * Left Display (via display.js) shows the 7x16 Scene Overview (live or queued),
+ * Note Detail event list, Copy Scene source/destination preview & overwrite warnings.
  */
 import { state, ROOT_NOTES } from './state.js';
 import { audioCtxManager, playClick, sampleVoiceEngine, stopAllPerformanceAudio } from './audio.js';
@@ -42,6 +37,35 @@ function formatSceneNum(idx) {
 function getDefaultStepMidi() {
   const rootSemi = ROOT_NOTES[state.chordmatik.rootIndex]?.semi ?? 0;
   return clampMidi(60 + rootSemi);
+}
+
+function showDockView(viewId) {
+  ['seqDockDefault', 'seqDockDetail', 'seqDockCopy'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (id === viewId) {
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+    } else {
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+  });
+}
+
+function getSelectedStepAndEvent() {
+  const stepIdx = state.sequencerUI.selectedStep;
+  const trackIdx = state.activeTrack;
+  const sceneIdx = state.currentScene;
+  const stepObj = migrateStep(state.scenes[sceneIdx][trackIdx][stepIdx], stepIdx);
+  let activeEvent = stepObj.events.find(e => e.id === state.sequencerUI.selectedEventId) || null;
+  if (!activeEvent && stepObj.events.length > 0) {
+    activeEvent = stepObj.events[0];
+    state.sequencerUI.selectedEventId = activeEvent.id;
+  } else if (stepObj.events.length === 0) {
+    state.sequencerUI.selectedEventId = null;
+  }
+  return { sceneIdx, trackIdx, stepIdx, stepObj, activeEvent };
 }
 
 function auditionTrackEvent(trackIndex, {
@@ -104,6 +128,7 @@ export const sequencerEngine = createSequencerEngine({
   onRecordingUpdated: () => {
     renderSequencerGrid();
     if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
+    updateAllHUD();
   },
   onTransportChanged: () => {
     updateTransportIndicators();
@@ -172,11 +197,11 @@ export function renderSequencerGrid() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.stepIndex = String(i);
-    btn.className = `hw-btn h-12 sm:h-14 rounded-xl font-mono-tech text-xs font-extrabold flex flex-col items-center justify-between p-1.5 cursor-pointer border ${
+    btn.className = `hw-btn h-13 sm:h-14 rounded-xl font-mono-tech text-xs font-extrabold flex flex-col items-center justify-between p-1.5 cursor-pointer border ${
       isActive
         ? (hasMulti ? 'bg-[#b5271a] text-white border-amber-300' : 'bg-[#d93829] text-white border-amber-300/80')
         : (isQuarter ? 'bg-zinc-700 text-zinc-200 border-zinc-600' : 'bg-zinc-800 text-zinc-400 border-zinc-700')
-    } ${isPlayhead ? 'ring-2 ring-cyan-300 scale-[1.03]' : (isSelected ? 'ring-1 ring-amber-300/80' : '')}`;
+    } ${isPlayhead ? 'ring-2 ring-cyan-300 scale-[1.03]' : (isSelected ? 'ring-2 ring-amber-300' : '')}`;
 
     const topLed = isPlayhead
       ? 'bg-cyan-300 shadow-[0_0_8px_#67e8f9]'
@@ -226,7 +251,20 @@ export function renderSequencerGrid() {
         return;
       }
 
+      // If Note Detail dock is already open, tapping any step selects it for inspection/editing
+      // without destructively toggling or flattening its events.
+      if (state.sequencerUI.detailOpen) {
+        state.sequencerUI.selectedStep = i;
+        state.sequencerUI.selectedEventId = null;
+        playClick(760);
+        renderNoteDetailOverlay();
+        renderSequencerGrid();
+        updateAllHUD();
+        return;
+      }
+
       state.sequencerUI.selectedStep = i;
+      state.sequencerUI.selectedEventId = null;
       const defaultMidi = getDefaultStepMidi();
       const res = toggleDefaultStep(
         state.scenes[state.currentScene],
@@ -245,12 +283,12 @@ export function renderSequencerGrid() {
           state.sequencerUI.feedbackText = `STEP ${String(i + 1).padStart(2, '0')} ON (${formatMidiNote(defaultMidi)})`;
         }
         renderSequencerGrid();
-        updateStatusLine();
+        updateAllHUD();
       } else if (res.action === 'removed') {
         playClick(480);
         state.sequencerUI.feedbackText = `STEP ${String(i + 1).padStart(2, '0')} CLEARED`;
         renderSequencerGrid();
-        updateStatusLine();
+        updateAllHUD();
       } else if (res.action === 'open_detail') {
         // Multi-event step: NEVER flatten or delete silently; open Note Detail!
         openNoteDetailOverlay(i);
@@ -260,281 +298,192 @@ export function renderSequencerGrid() {
     grid.appendChild(btn);
   });
 
+  const stepStr = String(selectedStep + 1).padStart(2, '0');
   const detailBtn = document.getElementById('btnStepDetail');
   if (detailBtn) {
-    detailBtn.textContent = `DETAIL S${String(selectedStep + 1).padStart(2, '0')}`;
+    detailBtn.textContent = `DETAIL S${stepStr}`;
+    detailBtn.className = state.sequencerUI.detailOpen
+      ? 'hw-btn bg-amber-400 text-black border border-amber-200 text-[10px] font-mono-tech font-extrabold px-2 py-1 rounded-lg cursor-pointer'
+      : 'hw-btn bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-amber-400/50 text-[10px] font-mono-tech font-bold px-2 py-1 rounded-lg cursor-pointer';
   }
-  updateStatusLine();
-}
 
-function updateStatusLine() {
-  const el = document.getElementById('seqStatusText');
-  if (!el) return;
-  if (state.queuedScene !== null) {
-    el.textContent = `NEXT BAR → SCN ${formatSceneNum(state.queuedScene)} · ${state.sequencerUI.feedbackText}`;
-    el.className = 'truncate text-right text-cyan-300 font-bold';
-  } else {
-    el.textContent = state.sequencerUI.feedbackText;
-    el.className = 'truncate text-right text-zinc-400';
+  const copyBtn = document.getElementById('btnCopyScene');
+  if (copyBtn) {
+    copyBtn.className = state.sequencerUI.copyOverlayOpen
+      ? 'hw-btn bg-cyan-400 text-black text-[10px] font-mono-tech font-extrabold px-2 py-1 rounded-lg cursor-pointer'
+      : 'hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white text-[10px] font-mono-tech font-bold px-2 py-1 rounded-lg cursor-pointer';
+  }
+
+  const dockStepTag = document.getElementById('seqDockStepTag');
+  if (dockStepTag) {
+    dockStepTag.textContent = `STEP ${stepStr}`;
   }
 }
 
 export function openNoteDetailOverlay(stepIdx = state.sequencerUI.selectedStep) {
   state.sequencerUI.selectedStep = ((Math.floor(stepIdx) % STEP_COUNT) + STEP_COUNT) % STEP_COUNT;
+  state.sequencerUI.selectedEventId = null;
   state.sequencerUI.copyOverlayOpen = false;
   state.sequencerUI.detailOpen = true;
 
-  const copyOv = document.getElementById('seqCopySceneOverlay');
-  if (copyOv) copyOv.classList.add('hidden');
-
-  const detailOv = document.getElementById('seqNoteDetailOverlay');
-  if (detailOv) detailOv.classList.remove('hidden');
-
+  showDockView('seqDockDetail');
   renderNoteDetailOverlay();
   renderSequencerGrid();
+  updateAllHUD();
 }
 
 export function closeNoteDetailOverlay() {
   state.sequencerUI.detailOpen = false;
-  const detailOv = document.getElementById('seqNoteDetailOverlay');
-  if (detailOv) detailOv.classList.add('hidden');
+  showDockView('seqDockDefault');
+  renderSequencerGrid();
+  updateAllHUD();
 }
 
 export function renderNoteDetailOverlay() {
-  const list = document.getElementById('seqDetailEventsList');
-  const title = document.getElementById('seqDetailTitle');
-  const countLbl = document.getElementById('seqDetailCountLabel');
-  if (!list || !title || !countLbl) return;
+  const tabsWrap = document.getElementById('seqDetailEventTabs');
+  const pitchRow = document.getElementById('seqDetailPitchRow');
+  const offVal = document.getElementById('seqDetailOffVal');
+  const lenVal = document.getElementById('seqDetailLenVal');
+  const audBtn = document.getElementById('btnSeqDetailAudition');
+  const delBtn = document.getElementById('btnSeqDetailDelete');
+  const offMinus = document.getElementById('btnSeqOffMinus');
+  const offPlus = document.getElementById('btnSeqOffPlus');
+  const lenMinus = document.getElementById('btnSeqLenMinus');
+  const lenPlus = document.getElementById('btnSeqLenPlus');
 
-  const stepIdx = state.sequencerUI.selectedStep;
-  const trackIdx = state.activeTrack;
-  const sceneIdx = state.currentScene;
-  const stepObj = migrateStep(state.scenes[sceneIdx][trackIdx][stepIdx], stepIdx);
+  if (!tabsWrap || !pitchRow) return;
 
-  title.textContent = `STEP ${String(stepIdx + 1).padStart(2, '0')} DETAIL // TRK ${trackIdx + 1} · SCN ${formatSceneNum(sceneIdx)}`;
-  countLbl.textContent = `${stepObj.events.length} EVENT${stepObj.events.length === 1 ? '' : 'S'}`;
+  const { sceneIdx, trackIdx, stepIdx, stepObj, activeEvent } = getSelectedStepAndEvent();
+  tabsWrap.innerHTML = '';
+  pitchRow.innerHTML = '';
 
-  list.innerHTML = '';
+  const stepLabel = document.createElement('span');
+  stepLabel.className = 'text-[10px] font-extrabold text-amber-300 mr-1';
+  stepLabel.textContent = `S${String(stepIdx + 1).padStart(2, '0')}`;
+  tabsWrap.appendChild(stepLabel);
 
-  if (stepObj.events.length === 0) {
-    const emptyMsg = document.createElement('div');
-    emptyMsg.className = 'text-[11px] text-zinc-400 text-center py-6 border border-dashed border-zinc-700 rounded-xl';
-    emptyMsg.textContent = 'NO EVENTS ON THIS STEP · TAP "+ ADD EVENT" TO INSERT ONE';
-    list.appendChild(emptyMsg);
+  stepObj.events.forEach((ev, idx) => {
+    const isFocused = activeEvent && ev.id === activeEvent.id;
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.dataset.eventId = ev.id;
+    tab.className = isFocused
+      ? 'hw-btn bg-amber-300 text-black px-2 py-0.5 rounded text-[10px] font-extrabold cursor-pointer'
+      : 'hw-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-600 px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer';
+    tab.textContent = `EV #${idx + 1}`;
+    tab.addEventListener('click', () => {
+      state.sequencerUI.selectedEventId = ev.id;
+      playClick(820);
+      renderNoteDetailOverlay();
+      updateAllHUD();
+    });
+    tabsWrap.appendChild(tab);
+  });
+
+  const hasEvent = Boolean(activeEvent);
+  [audBtn, delBtn, offMinus, offPlus, lenMinus, lenPlus].forEach((b) => {
+    if (!b) return;
+    b.disabled = !hasEvent;
+    b.classList.toggle('opacity-40', !hasEvent);
+    b.classList.toggle('cursor-not-allowed', !hasEvent);
+  });
+
+  if (!activeEvent) {
+    const emptyMsg = document.createElement('span');
+    emptyMsg.className = 'text-[10px] text-zinc-400';
+    emptyMsg.textContent = 'NO EVENTS ON THIS STEP · TAP "+ EV" TO ADD ONE';
+    pitchRow.appendChild(emptyMsg);
+    if (offVal) offVal.textContent = '+0%';
+    if (lenVal) lenVal.textContent = '--';
     return;
   }
 
-  stepObj.events.forEach((ev, idx) => {
-    const offsetPct = Math.round(getSubStepOffset(ev.onsetStep) * 100);
-    const durStr = ev.durationSteps.toFixed(2);
+  // Render editable pitch chips for the focused event
+  activeEvent.midiNotes.forEach((midi, notePos) => {
+    const chip = document.createElement('span');
+    chip.className = 'inline-flex items-center gap-0.5 bg-zinc-800 border border-zinc-600 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-white';
 
-    const row = document.createElement('div');
-    row.className = 'bg-black/55 border border-zinc-700 rounded-xl p-2 flex flex-col gap-1.5';
-    row.dataset.eventId = ev.id;
+    const dn = document.createElement('button');
+    dn.type = 'button';
+    dn.className = 'text-zinc-300 hover:text-white px-1 cursor-pointer font-extrabold';
+    dn.textContent = '−';
+    dn.title = 'Pitch down 1 semitone';
+    dn.addEventListener('click', () => {
+      const nextNotes = [...activeEvent.midiNotes];
+      nextNotes[notePos] = clampMidi(nextNotes[notePos] - 1);
+      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id, { midiNotes: nextNotes });
+      auditionTrackEvent(trackIdx, activeEvent);
+      renderNoteDetailOverlay();
+      renderSequencerGrid();
+      updateAllHUD();
+    });
 
-    // Row 1: Event badge, pitches (with per-pitch semitone edit & remove), +NOTE, audition, delete event
-    const topRow = document.createElement('div');
-    topRow.className = 'flex flex-wrap items-center justify-between gap-1.5';
+    const lbl = document.createElement('span');
+    lbl.className = 'text-cyan-300 px-0.5';
+    lbl.textContent = formatMidiNote(midi);
 
-    const leftCluster = document.createElement('div');
-    leftCluster.className = 'flex flex-wrap items-center gap-1';
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.className = 'text-zinc-300 hover:text-white px-1 cursor-pointer font-extrabold';
+    up.textContent = '+';
+    up.title = 'Pitch up 1 semitone';
+    up.addEventListener('click', () => {
+      const nextNotes = [...activeEvent.midiNotes];
+      nextNotes[notePos] = clampMidi(nextNotes[notePos] + 1);
+      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id, { midiNotes: nextNotes });
+      auditionTrackEvent(trackIdx, activeEvent);
+      renderNoteDetailOverlay();
+      renderSequencerGrid();
+      updateAllHUD();
+    });
 
-    const idxTag = document.createElement('span');
-    idxTag.className = 'text-[9px] font-extrabold text-amber-300 bg-zinc-800 px-1.5 py-0.5 rounded';
-    idxTag.textContent = `#${idx + 1}`;
-    leftCluster.appendChild(idxTag);
+    chip.appendChild(dn);
+    chip.appendChild(lbl);
+    chip.appendChild(up);
 
-    ev.midiNotes.forEach((midi, notePos) => {
-      const chip = document.createElement('span');
-      chip.className = 'inline-flex items-center gap-0.5 bg-zinc-800 border border-zinc-600 rounded px-1 py-0.5 text-[10px] font-bold text-white';
-
-      const dn = document.createElement('button');
-      dn.type = 'button';
-      dn.className = 'text-zinc-400 hover:text-white px-0.5 cursor-pointer';
-      dn.textContent = '−';
-      dn.title = 'Pitch down 1 semitone';
-      dn.addEventListener('click', () => {
-        const nextNotes = [...ev.midiNotes];
-        nextNotes[notePos] = clampMidi(nextNotes[notePos] - 1);
-        updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, ev.id, { midiNotes: nextNotes });
-        auditionTrackEvent(trackIdx, ev);
-        renderNoteDetailOverlay();
-        renderSequencerGrid();
-      });
-
-      const lbl = document.createElement('span');
-      lbl.className = 'text-cyan-300 px-0.5';
-      lbl.textContent = formatMidiNote(midi);
-
-      const up = document.createElement('button');
-      up.type = 'button';
-      up.className = 'text-zinc-400 hover:text-white px-0.5 cursor-pointer';
-      up.textContent = '+';
-      up.title = 'Pitch up 1 semitone';
-      up.addEventListener('click', () => {
-        const nextNotes = [...ev.midiNotes];
-        nextNotes[notePos] = clampMidi(nextNotes[notePos] + 1);
-        updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, ev.id, { midiNotes: nextNotes });
-        auditionTrackEvent(trackIdx, ev);
-        renderNoteDetailOverlay();
-        renderSequencerGrid();
-      });
-
-      chip.appendChild(dn);
-      chip.appendChild(lbl);
-      chip.appendChild(up);
-
-      if (ev.midiNotes.length > 1) {
-        const rm = document.createElement('button');
-        rm.type = 'button';
-        rm.className = 'text-red-400 hover:text-red-300 pl-0.5 cursor-pointer';
-        rm.textContent = '×';
-        rm.title = 'Remove pitch from chord';
-        rm.addEventListener('click', () => {
-          const nextNotes = ev.midiNotes.filter((_, p) => p !== notePos);
-          updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, ev.id, {
-            midiNotes: nextNotes,
-            isChordGroup: nextNotes.length > 1
-          });
-          renderNoteDetailOverlay();
-          renderSequencerGrid();
+    if (activeEvent.midiNotes.length > 1) {
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'text-red-400 hover:text-red-300 pl-1 cursor-pointer font-extrabold';
+      rm.textContent = '×';
+      rm.title = 'Remove pitch from chord';
+      rm.addEventListener('click', () => {
+        const nextNotes = activeEvent.midiNotes.filter((_, p) => p !== notePos);
+        updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id, {
+          midiNotes: nextNotes,
+          isChordGroup: nextNotes.length > 1
         });
-        chip.appendChild(rm);
-      }
-
-      leftCluster.appendChild(chip);
-    });
-
-    const addPitchBtn = document.createElement('button');
-    addPitchBtn.type = 'button';
-    addPitchBtn.className = 'bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-emerald-300 text-[9px] font-bold px-1.5 py-0.5 rounded cursor-pointer';
-    addPitchBtn.textContent = '+NOTE';
-    addPitchBtn.title = 'Add another pitch to this event';
-    addPitchBtn.addEventListener('click', () => {
-      const topNote = ev.midiNotes[ev.midiNotes.length - 1] ?? 60;
-      const nextNotes = [...ev.midiNotes, clampMidi(topNote + 4)];
-      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, ev.id, {
-        midiNotes: nextNotes,
-        isChordGroup: nextNotes.length > 1
+        renderNoteDetailOverlay();
+        renderSequencerGrid();
+        updateAllHUD();
       });
-      renderNoteDetailOverlay();
-      renderSequencerGrid();
-    });
-    leftCluster.appendChild(addPitchBtn);
+      chip.appendChild(rm);
+    }
 
-    const rightActions = document.createElement('div');
-    rightActions.className = 'flex items-center gap-1 shrink-0';
-
-    const playBtn = document.createElement('button');
-    playBtn.type = 'button';
-    playBtn.className = 'hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white text-[9px] font-bold px-2 py-0.5 rounded cursor-pointer';
-    playBtn.textContent = '▶';
-    playBtn.title = 'Audition event with assigned track sample';
-    playBtn.addEventListener('click', () => {
-      auditionTrackEvent(trackIdx, ev);
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white text-[9px] font-bold px-2 py-0.5 rounded cursor-pointer';
-    delBtn.textContent = 'DEL';
-    delBtn.title = 'Delete only this event';
-    delBtn.addEventListener('click', () => {
-      deleteEventFromStep(state.scenes[sceneIdx], trackIdx, stepIdx, ev.id);
-      playClick(420);
-      renderNoteDetailOverlay();
-      renderSequencerGrid();
-    });
-
-    rightActions.appendChild(playBtn);
-    rightActions.appendChild(delBtn);
-
-    topRow.appendChild(leftCluster);
-    topRow.appendChild(rightActions);
-
-    // Row 2: Microtiming Offset & Duration controls
-    const timingRow = document.createElement('div');
-    timingRow.className = 'flex flex-wrap items-center justify-between gap-2 text-[10px] pt-1 border-t border-zinc-800';
-
-    // Offset cluster
-    const offsetWrap = document.createElement('div');
-    offsetWrap.className = 'flex items-center gap-1';
-    offsetWrap.innerHTML = `<span class="text-zinc-400">OFFSET</span>`;
-
-    const offMinus = document.createElement('button');
-    offMinus.type = 'button';
-    offMinus.className = 'bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-1.5 py-0.5 rounded font-bold cursor-pointer';
-    offMinus.textContent = '−5%';
-    offMinus.addEventListener('click', () => {
-      const nextOff = Math.max(0, Math.round((getSubStepOffset(ev.onsetStep) - 0.05) * 100) / 100);
-      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, ev.id, { subStepOffset: nextOff });
-      renderNoteDetailOverlay();
-      renderSequencerGrid();
-    });
-
-    const offVal = document.createElement('span');
-    offVal.className = 'text-cyan-300 font-bold w-10 text-center tabular-nums';
-    offVal.textContent = `+${offsetPct}%`;
-
-    const offPlus = document.createElement('button');
-    offPlus.type = 'button';
-    offPlus.className = 'bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-1.5 py-0.5 rounded font-bold cursor-pointer';
-    offPlus.textContent = '+5%';
-    offPlus.addEventListener('click', () => {
-      const nextOff = Math.min(0.95, Math.round((getSubStepOffset(ev.onsetStep) + 0.05) * 100) / 100);
-      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, ev.id, { subStepOffset: nextOff });
-      renderNoteDetailOverlay();
-      renderSequencerGrid();
-    });
-
-    offsetWrap.appendChild(offMinus);
-    offsetWrap.appendChild(offVal);
-    offsetWrap.appendChild(offPlus);
-
-    // Duration cluster
-    const durWrap = document.createElement('div');
-    durWrap.className = 'flex items-center gap-1';
-    durWrap.innerHTML = `<span class="text-zinc-400">LEN</span>`;
-
-    const durMinus = document.createElement('button');
-    durMinus.type = 'button';
-    durMinus.className = 'bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-1.5 py-0.5 rounded font-bold cursor-pointer';
-    durMinus.textContent = '−';
-    durMinus.addEventListener('click', () => {
-      const stepDelta = ev.durationSteps > 2 ? 0.5 : 0.25;
-      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, ev.id, {
-        durationSteps: Math.max(0.25, Math.round((ev.durationSteps - stepDelta) * 100) / 100)
-      });
-      renderNoteDetailOverlay();
-    });
-
-    const durVal = document.createElement('span');
-    durVal.className = 'text-amber-300 font-bold w-12 text-center tabular-nums';
-    durVal.textContent = `${durStr}st`;
-
-    const durPlus = document.createElement('button');
-    durPlus.type = 'button';
-    durPlus.className = 'bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-1.5 py-0.5 rounded font-bold cursor-pointer';
-    durPlus.textContent = '+';
-    durPlus.addEventListener('click', () => {
-      const stepDelta = ev.durationSteps >= 2 ? 0.5 : 0.25;
-      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, ev.id, {
-        durationSteps: Math.min(16, Math.round((ev.durationSteps + stepDelta) * 100) / 100)
-      });
-      renderNoteDetailOverlay();
-    });
-
-    durWrap.appendChild(durMinus);
-    durWrap.appendChild(durVal);
-    durWrap.appendChild(durPlus);
-
-    timingRow.appendChild(offsetWrap);
-    timingRow.appendChild(durWrap);
-
-    row.appendChild(topRow);
-    row.appendChild(timingRow);
-    list.appendChild(row);
+    pitchRow.appendChild(chip);
   });
+
+  const addPitchBtn = document.createElement('button');
+  addPitchBtn.type = 'button';
+  addPitchBtn.className = 'hw-btn bg-zinc-800 hover:bg-zinc-700 border border-emerald-500/50 text-emerald-300 text-[9px] font-extrabold px-2 py-0.5 rounded cursor-pointer';
+  addPitchBtn.textContent = '+NOTE';
+  addPitchBtn.title = 'Add another pitch to this event';
+  addPitchBtn.addEventListener('click', () => {
+    const topNote = activeEvent.midiNotes[activeEvent.midiNotes.length - 1] ?? 60;
+    const nextNotes = [...activeEvent.midiNotes, clampMidi(topNote + 4)];
+    updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id, {
+      midiNotes: nextNotes,
+      isChordGroup: nextNotes.length > 1
+    });
+    renderNoteDetailOverlay();
+    renderSequencerGrid();
+    updateAllHUD();
+  });
+  pitchRow.appendChild(addPitchBtn);
+
+  const offsetPct = Math.round(getSubStepOffset(activeEvent.onsetStep) * 100);
+  if (offVal) offVal.textContent = `+${offsetPct}%`;
+  if (lenVal) lenVal.textContent = `${activeEvent.durationSteps.toFixed(2)}st`;
 }
 
 export function openCopySceneOverlay() {
@@ -542,33 +491,32 @@ export function openCopySceneOverlay() {
   state.sequencerUI.copyOverlayOpen = true;
   state.sequencerUI.copyDestScene = (state.currentScene + 1) % SCENE_COUNT;
 
-  const detailOv = document.getElementById('seqNoteDetailOverlay');
-  if (detailOv) detailOv.classList.add('hidden');
-
-  const copyOv = document.getElementById('seqCopySceneOverlay');
-  if (copyOv) copyOv.classList.remove('hidden');
-
+  showDockView('seqDockCopy');
   renderCopySceneOverlay();
+  renderSequencerGrid();
+  updateAllHUD();
 }
 
 export function closeCopySceneOverlay() {
   state.sequencerUI.copyOverlayOpen = false;
-  const copyOv = document.getElementById('seqCopySceneOverlay');
-  if (copyOv) copyOv.classList.add('hidden');
+  showDockView('seqDockDefault');
+  renderSequencerGrid();
+  updateAllHUD();
 }
 
 export function renderCopySceneOverlay() {
-  const srcLabel = document.getElementById('copySceneSourceLabel');
+  const srcTag = document.getElementById('copyDockSourceTag');
   const select = document.getElementById('copyDestSelect');
-  const banner = document.getElementById('copySceneStatusBanner');
   const confirmBtn = document.getElementById('btnCopySceneConfirm');
-  if (!srcLabel || !select || !banner || !confirmBtn) return;
+  if (!select || !confirmBtn) return;
 
   const src = state.currentScene;
   const dest = ((state.sequencerUI.copyDestScene % SCENE_COUNT) + SCENE_COUNT) % SCENE_COUNT;
   state.sequencerUI.copyDestScene = dest;
 
-  srcLabel.innerHTML = `SOURCE: <strong class="text-amber-300">SCN ${formatSceneNum(src)}</strong> (ALL 7 TRACKS · NOTES · X/Y AUTO)`;
+  if (srcTag) {
+    srcTag.textContent = `COPY SCN ${formatSceneNum(src)} → DEST:`;
+  }
 
   if (select.options.length !== SCENE_COUNT) {
     select.innerHTML = '';
@@ -582,33 +530,29 @@ export function renderCopySceneOverlay() {
   select.value = String(dest);
 
   if (dest === src) {
-    banner.textContent = `SELECT A DESTINATION DIFFERENT FROM SOURCE SCN ${formatSceneNum(src)}`;
-    banner.className = 'text-[10px] px-2.5 py-2 rounded-xl border bg-zinc-900 border-zinc-700 text-zinc-400 font-bold';
     confirmBtn.disabled = true;
     confirmBtn.textContent = 'SAME SCENE';
-    confirmBtn.className = 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 py-2 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-not-allowed';
-    return;
-  }
-
-  const empty = isSceneEmpty(state.scenes[dest]);
-  confirmBtn.disabled = false;
-
-  if (empty) {
-    banner.textContent = `DESTINATION SCN ${formatSceneNum(dest)} IS EMPTY · SAFE TO COPY`;
-    banner.className = 'text-[10px] px-2.5 py-2 rounded-xl border bg-emerald-950/60 border-emerald-500/50 text-emerald-300 font-bold';
+    confirmBtn.className = 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 py-1.5 px-3 rounded-lg text-xs font-extrabold tracking-wider cursor-not-allowed';
+  } else if (isSceneEmpty(state.scenes[dest])) {
+    confirmBtn.disabled = false;
     confirmBtn.textContent = `COPY TO SCN ${formatSceneNum(dest)}`;
-    confirmBtn.className = 'hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-2 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer';
+    confirmBtn.className = 'hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-1.5 px-3 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer';
   } else {
-    banner.textContent = `⚠ WARNING: SCN ${formatSceneNum(dest)} HAS EXISTING DATA AND WILL BE OVERWRITTEN`;
-    banner.className = 'text-[10px] px-2.5 py-2 rounded-xl border bg-red-950/70 border-red-500/70 text-red-300 font-bold';
+    confirmBtn.disabled = false;
     confirmBtn.textContent = `OVERWRITE SCN ${formatSceneNum(dest)}`;
-    confirmBtn.className = 'hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white py-2 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer';
+    confirmBtn.className = 'hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white py-1.5 px-3 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer';
   }
+
+  // Update Left Display source/destination preview & overwrite warning
+  updateAllHUD();
 }
 
 export function closeSequencerOverlays() {
-  closeNoteDetailOverlay();
-  closeCopySceneOverlay();
+  state.sequencerUI.detailOpen = false;
+  state.sequencerUI.copyOverlayOpen = false;
+  showDockView('seqDockDefault');
+  renderSequencerGrid();
+  updateAllHUD();
 }
 
 export function hasOpenSequencerOverlay() {
@@ -639,7 +583,7 @@ export function toggleQuantize() {
   state.sequencerUI.feedbackText = state.quantizeEnabled
     ? 'REC QUANTIZE ON (NEAREST 16TH STEP)'
     : 'REC QUANTIZE OFF (EXACT PERFORMED TIMING)';
-  updateStatusLine();
+  updateAllHUD();
 }
 
 export function requestSceneChange(targetSceneIndex) {
@@ -667,18 +611,71 @@ export function recordLiveNoteOff(recordKey) {
 }
 
 export function initSequencer() {
-  // Quantize toggles (in SEQ-16 toolbar & persistent Transport bar)
+  // Quantize toggles (in SEQ-16 toolbar & persistent Right Transport bar)
   const seqQBtn = document.getElementById('btnSeqQuantize');
   if (seqQBtn) seqQBtn.addEventListener('click', toggleQuantize);
   const trQBtn = document.getElementById('btnTransportQuantize');
   if (trQBtn) trQBtn.addEventListener('click', toggleQuantize);
 
-  // Step Detail open/close & add event
+  // Quick Step Prev / Next / Add / Edit in default dock
+  const stepPrevBtn = document.getElementById('btnSeqStepPrev');
+  const stepNextBtn = document.getElementById('btnSeqStepNext');
+  if (stepPrevBtn) {
+    stepPrevBtn.addEventListener('click', () => {
+      state.sequencerUI.selectedStep = (state.sequencerUI.selectedStep + STEP_COUNT - 1) % STEP_COUNT;
+      state.sequencerUI.selectedEventId = null;
+      playClick(700);
+      renderSequencerGrid();
+      updateAllHUD();
+    });
+  }
+  if (stepNextBtn) {
+    stepNextBtn.addEventListener('click', () => {
+      state.sequencerUI.selectedStep = (state.sequencerUI.selectedStep + 1) % STEP_COUNT;
+      state.sequencerUI.selectedEventId = null;
+      playClick(780);
+      renderSequencerGrid();
+      updateAllHUD();
+    });
+  }
+
+  const addEventAtSelectedStep = () => {
+    const stepIdx = state.sequencerUI.selectedStep;
+    const defaultMidi = getDefaultStepMidi();
+    const ev = addEventToStep(state.scenes[state.currentScene], state.activeTrack, stepIdx, {
+      midiNotes: [defaultMidi],
+      onsetStep: stepIdx,
+      durationSteps: DEFAULT_EVENT_DURATION_STEPS,
+      isChordGroup: false
+    });
+    state.sequencerUI.selectedEventId = ev.id;
+    auditionTrackEvent(state.activeTrack, ev);
+    renderSequencerGrid();
+    if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
+    updateAllHUD();
+  };
+
+  const quickAddBtn = document.getElementById('btnSeqQuickAdd');
+  if (quickAddBtn) quickAddBtn.addEventListener('click', addEventAtSelectedStep);
+
+  const openDetailQuickBtn = document.getElementById('btnSeqOpenDetail');
+  if (openDetailQuickBtn) {
+    openDetailQuickBtn.addEventListener('click', () => {
+      playClick(880);
+      openNoteDetailOverlay(state.sequencerUI.selectedStep);
+    });
+  }
+
+  // Step Detail toolbar toggle
   const detailBtn = document.getElementById('btnStepDetail');
   if (detailBtn) {
     detailBtn.addEventListener('click', () => {
       playClick(880);
-      openNoteDetailOverlay(state.sequencerUI.selectedStep);
+      if (state.sequencerUI.detailOpen) {
+        closeNoteDetailOverlay();
+      } else {
+        openNoteDetailOverlay(state.sequencerUI.selectedStep);
+      }
     });
   }
 
@@ -691,19 +688,81 @@ export function initSequencer() {
   }
 
   const detailAdd = document.getElementById('btnSeqDetailAddEvent');
-  if (detailAdd) {
-    detailAdd.addEventListener('click', () => {
-      const stepIdx = state.sequencerUI.selectedStep;
-      const defaultMidi = getDefaultStepMidi();
-      const ev = addEventToStep(state.scenes[state.currentScene], state.activeTrack, stepIdx, {
-        midiNotes: [defaultMidi],
-        onsetStep: stepIdx,
-        durationSteps: DEFAULT_EVENT_DURATION_STEPS,
-        isChordGroup: false
-      });
-      auditionTrackEvent(state.activeTrack, ev);
+  if (detailAdd) detailAdd.addEventListener('click', addEventAtSelectedStep);
+
+  const detailAudition = document.getElementById('btnSeqDetailAudition');
+  if (detailAudition) {
+    detailAudition.addEventListener('click', () => {
+      const { trackIdx, activeEvent } = getSelectedStepAndEvent();
+      if (activeEvent) auditionTrackEvent(trackIdx, activeEvent);
+    });
+  }
+
+  const detailDelete = document.getElementById('btnSeqDetailDelete');
+  if (detailDelete) {
+    detailDelete.addEventListener('click', () => {
+      const { sceneIdx, trackIdx, stepIdx, activeEvent } = getSelectedStepAndEvent();
+      if (!activeEvent) return;
+      deleteEventFromStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id);
+      state.sequencerUI.selectedEventId = null;
+      playClick(420);
       renderNoteDetailOverlay();
       renderSequencerGrid();
+      updateAllHUD();
+    });
+  }
+
+  const offMinus = document.getElementById('btnSeqOffMinus');
+  if (offMinus) {
+    offMinus.addEventListener('click', () => {
+      const { sceneIdx, trackIdx, stepIdx, activeEvent } = getSelectedStepAndEvent();
+      if (!activeEvent) return;
+      const nextOff = Math.max(0, Math.round((getSubStepOffset(activeEvent.onsetStep) - 0.05) * 100) / 100);
+      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id, { subStepOffset: nextOff });
+      renderNoteDetailOverlay();
+      renderSequencerGrid();
+      updateAllHUD();
+    });
+  }
+
+  const offPlus = document.getElementById('btnSeqOffPlus');
+  if (offPlus) {
+    offPlus.addEventListener('click', () => {
+      const { sceneIdx, trackIdx, stepIdx, activeEvent } = getSelectedStepAndEvent();
+      if (!activeEvent) return;
+      const nextOff = Math.min(0.95, Math.round((getSubStepOffset(activeEvent.onsetStep) + 0.05) * 100) / 100);
+      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id, { subStepOffset: nextOff });
+      renderNoteDetailOverlay();
+      renderSequencerGrid();
+      updateAllHUD();
+    });
+  }
+
+  const lenMinus = document.getElementById('btnSeqLenMinus');
+  if (lenMinus) {
+    lenMinus.addEventListener('click', () => {
+      const { sceneIdx, trackIdx, stepIdx, activeEvent } = getSelectedStepAndEvent();
+      if (!activeEvent) return;
+      const stepDelta = activeEvent.durationSteps > 2 ? 0.5 : 0.25;
+      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id, {
+        durationSteps: Math.max(0.25, Math.round((activeEvent.durationSteps - stepDelta) * 100) / 100)
+      });
+      renderNoteDetailOverlay();
+      updateAllHUD();
+    });
+  }
+
+  const lenPlus = document.getElementById('btnSeqLenPlus');
+  if (lenPlus) {
+    lenPlus.addEventListener('click', () => {
+      const { sceneIdx, trackIdx, stepIdx, activeEvent } = getSelectedStepAndEvent();
+      if (!activeEvent) return;
+      const stepDelta = activeEvent.durationSteps >= 2 ? 0.5 : 0.25;
+      updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id, {
+        durationSteps: Math.min(16, Math.round((activeEvent.durationSteps + stepDelta) * 100) / 100)
+      });
+      renderNoteDetailOverlay();
+      updateAllHUD();
     });
   }
 
@@ -730,29 +789,32 @@ export function initSequencer() {
       }
     }
 
-    // Audition only via real assigned user sample (silent if unassigned/muted)
     auditionTrackEvent(trackIdx, {
       midiNotes: [clampMidi(60 + rootSemi)],
       isChordGroup: false,
       durationSteps: 1.0
     });
+    state.sequencerUI.selectedEventId = null;
     state.sequencerUI.feedbackText = `RANDOM PATTERN GENERATED ON TRK ${trackIdx + 1}`;
     renderSequencerGrid();
     if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
+    updateAllHUD();
   });
 
-  // Copy Entire Scene overlay controls
+  // Copy Entire Scene dock controls
   const btnCopyScene = document.getElementById('btnCopyScene');
   if (btnCopyScene) {
     btnCopyScene.addEventListener('click', () => {
       playClick(900);
-      openCopySceneOverlay();
+      if (state.sequencerUI.copyOverlayOpen) {
+        closeCopySceneOverlay();
+      } else {
+        openCopySceneOverlay();
+      }
     });
   }
 
-  const copyClose = document.getElementById('btnCopySceneClose');
   const copyCancel = document.getElementById('btnCopySceneCancel');
-  if (copyClose) copyClose.addEventListener('click', () => { playClick(520); closeCopySceneOverlay(); });
   if (copyCancel) copyCancel.addEventListener('click', () => { playClick(520); closeCopySceneOverlay(); });
 
   const copyDestSelect = document.getElementById('copyDestSelect');
@@ -785,8 +847,6 @@ export function initSequencer() {
         playClick(1120);
         state.sequencerUI.feedbackText = `COPIED ENTIRE SCN ${formatSceneNum(src)} → SCN ${formatSceneNum(dest)} (SOURCE PRESERVED)`;
         closeCopySceneOverlay();
-        renderSequencerGrid();
-        updateAllHUD();
       }
     });
   }
@@ -800,13 +860,15 @@ export function initSequencer() {
       st.active = false;
       st.midiNotes = null;
     });
+    state.sequencerUI.selectedEventId = null;
     playClick(380);
     state.sequencerUI.feedbackText = `CLEARED ALL STEPS ON TRK ${state.activeTrack + 1}`;
     renderSequencerGrid();
     if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
+    updateAllHUD();
   });
 
-  // Transport Controls
+  // Transport Controls (Right Performance Console)
   document.getElementById('btnPlay').addEventListener('click', () => {
     if (!state.isPlaying) startTransport();
   });
@@ -826,6 +888,7 @@ export function initSequencer() {
     updateAllHUD();
   });
 
+  showDockView('seqDockDefault');
   updateQuantizeButtons();
   updateTransportIndicators();
 }
