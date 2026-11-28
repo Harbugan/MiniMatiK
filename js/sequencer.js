@@ -6,9 +6,9 @@
  * Left Display (via display.js) shows the 7x16 Scene Overview (live or queued),
  * Note Detail event list, Copy Scene source/destination preview & overwrite warnings.
  */
-import { state, ROOT_NOTES } from './state.js';
+import { state, DECK_MODES, ROOT_NOTES } from './state.js';
 import { audioCtxManager, playClick, sampleVoiceEngine, stopAllPerformanceAudio } from './audio.js';
-import { updateAllHUD } from './display.js';
+import { updateAllHUD, updateVisualStepHUD } from './display.js';
 import { setJoystickPosition } from './mutate.js';
 import {
   SCENE_COUNT,
@@ -29,6 +29,12 @@ import {
 import { createSequencerEngine } from './sequencer-engine.js';
 
 const LONG_PRESS_MS = 380;
+
+// Persistent 16-step DOM button pool (created once, updated incrementally)
+let mountedGridEl = null;
+let stepButtonPool = null;
+let lastRenderedPlayheadStep = -1;
+let sequencerGridDirty = true;
 
 function formatSceneNum(idx) {
   return String(idx + 1).padStart(2, '0');
@@ -97,21 +103,306 @@ function auditionTrackEvent(trackIndex, {
   });
 }
 
+function cancelSlotLongPress(slot) {
+  if (!slot) return;
+  if (slot.longPressTimer !== null) {
+    clearTimeout(slot.longPressTimer);
+    slot.longPressTimer = null;
+  }
+  slot.activePointerId = null;
+}
+
+export function cancelAllStepLongPresses() {
+  if (!stepButtonPool) return;
+  for (let i = 0; i < stepButtonPool.length; i++) {
+    cancelSlotLongPress(stepButtonPool[i]);
+    stepButtonPool[i].longPressTriggered = false;
+  }
+}
+
+function handleStepClick(i) {
+  // If Note Detail dock is already open, tapping any step selects it for inspection/editing
+  // without destructively toggling or flattening its events.
+  if (state.sequencerUI.detailOpen) {
+    state.sequencerUI.selectedStep = i;
+    state.sequencerUI.selectedEventId = null;
+    playClick(760);
+    renderNoteDetailOverlay();
+    renderSequencerGrid();
+    updateAllHUD();
+    return;
+  }
+
+  state.sequencerUI.selectedStep = i;
+  state.sequencerUI.selectedEventId = null;
+  const defaultMidi = getDefaultStepMidi();
+  const res = toggleDefaultStep(
+    state.scenes[state.currentScene],
+    state.activeTrack,
+    i,
+    [defaultMidi]
+  );
+
+  if (res.action === 'added' && res.event) {
+    const aud = auditionTrackEvent(state.activeTrack, res.event);
+    if (!aud.triggered) {
+      state.sequencerUI.feedbackText = aud.reason === 'TRACK_MUTED'
+        ? `STEP ${String(i + 1).padStart(2, '0')} ADDED · TRK ${state.activeTrack + 1} MUTED (SILENT)`
+        : `STEP ${String(i + 1).padStart(2, '0')} ADDED · TRK ${state.activeTrack + 1} UNASSIGNED (SILENT)`;
+    } else {
+      state.sequencerUI.feedbackText = `STEP ${String(i + 1).padStart(2, '0')} ON (${formatMidiNote(defaultMidi)})`;
+    }
+    renderSequencerGrid();
+    updateAllHUD();
+  } else if (res.action === 'removed') {
+    playClick(480);
+    state.sequencerUI.feedbackText = `STEP ${String(i + 1).padStart(2, '0')} CLEARED`;
+    renderSequencerGrid();
+    updateAllHUD();
+  } else if (res.action === 'open_detail') {
+    // Multi-event step: NEVER flatten or delete silently; open Note Detail!
+    openNoteDetailOverlay(i);
+  }
+}
+
+function ensureSequencerGridBuilt() {
+  const grid = document.getElementById('sequencerStepGrid');
+  if (!grid) return false;
+
+  if (stepButtonPool && mountedGridEl === grid && grid.children.length === STEP_COUNT) {
+    return true;
+  }
+
+  cancelAllStepLongPresses();
+  grid.textContent = '';
+  mountedGridEl = grid;
+  stepButtonPool = [];
+
+  for (let i = 0; i < STEP_COUNT; i++) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.stepIndex = String(i);
+
+    const topRow = document.createElement('div');
+    topRow.className = 'flex items-center justify-between w-full gap-0.5';
+
+    const ledEl = document.createElement('span');
+    ledEl.className = 'seq-step-led w-2 h-2 rounded-full shrink-0 bg-zinc-950';
+
+    const badgeEl = document.createElement('span');
+    badgeEl.className = 'hidden';
+
+    const autoDotEl = document.createElement('span');
+    autoDotEl.className = 'w-1.5 h-1.5';
+
+    topRow.appendChild(ledEl);
+    topRow.appendChild(badgeEl);
+    topRow.appendChild(autoDotEl);
+
+    const numEl = document.createElement('span');
+    numEl.textContent = String(i + 1).padStart(2, '0');
+
+    btn.appendChild(topRow);
+    btn.appendChild(numEl);
+
+    const slot = {
+      index: i,
+      btn,
+      ledEl,
+      badgeEl,
+      autoDotEl,
+      activePointerId: null,
+      longPressTimer: null,
+      longPressTriggered: false,
+      lastBtnClass: '',
+      lastLedClass: '',
+      lastPlayhead: '0',
+      lastBadgeClass: 'hidden',
+      lastBadgeText: '',
+      lastBadgeTitle: '',
+      lastAutoClass: 'w-1.5 h-1.5',
+      lastAutoTitle: ''
+    };
+
+    // Persistent pointer & click handlers — never destroyed during playback
+    btn.addEventListener('pointerdown', (e) => {
+      if (typeof e.button === 'number' && e.button !== 0) return;
+      if (slot.activePointerId !== null && slot.activePointerId !== e.pointerId) return;
+      cancelSlotLongPress(slot);
+      slot.activePointerId = e.pointerId;
+      slot.longPressTriggered = false;
+      slot.longPressTimer = setTimeout(() => {
+        slot.longPressTimer = null;
+        slot.longPressTriggered = true;
+        openNoteDetailOverlay(i);
+      }, LONG_PRESS_MS);
+    });
+
+    const handlePointerEnd = (e) => {
+      if (slot.activePointerId === null || e.pointerId === slot.activePointerId) {
+        cancelSlotLongPress(slot);
+      }
+    };
+    btn.addEventListener('pointerup', handlePointerEnd);
+    btn.addEventListener('pointercancel', handlePointerEnd);
+    btn.addEventListener('pointerleave', handlePointerEnd);
+    btn.addEventListener('lostpointercapture', handlePointerEnd);
+
+    btn.addEventListener('click', () => {
+      cancelSlotLongPress(slot);
+      if (slot.longPressTriggered) {
+        slot.longPressTriggered = false;
+        return;
+      }
+      handleStepClick(i);
+    });
+
+    grid.appendChild(btn);
+    stepButtonPool.push(slot);
+  }
+
+  lastRenderedPlayheadStep = -1;
+  return true;
+}
+
+function setSlotPlayhead(slot, isPlayhead) {
+  const val = isPlayhead ? '1' : '0';
+  if (slot.lastPlayhead !== val) {
+    slot.btn.dataset.playhead = val;
+    slot.lastPlayhead = val;
+  }
+}
+
+function updateStepButtonVisual(i) {
+  if (!stepButtonPool || i < 0 || i >= STEP_COUNT) return;
+  const slot = stepButtonPool[i];
+  const steps = state.scenes[state.currentScene][state.activeTrack];
+  const stepData = migrateStep(steps[i], i);
+
+  const eventCount = stepData.events.length;
+  const isActive = eventCount > 0;
+  const hasMulti = eventCount > 1;
+  const hasMicro = isActive && stepData.events.some(ev => getSubStepOffset(ev.onsetStep) > 0.005);
+  const isPlayhead = state.isPlaying && state.currentStep === i;
+  const isSelected = state.sequencerUI.selectedStep === i;
+  const isQuarter = i % 4 === 0;
+  const hasAuto = stepData.autoX !== null || stepData.autoY !== null;
+
+  const btnClass = `seq-step-btn hw-btn h-13 sm:h-14 rounded-xl font-mono-tech text-xs font-extrabold flex flex-col items-center justify-between p-1.5 cursor-pointer border ${
+    isActive
+      ? (hasMulti ? 'bg-[#b5271a] text-white border-amber-300' : 'bg-[#d93829] text-white border-amber-300/80')
+      : (isQuarter ? 'bg-zinc-700 text-zinc-200 border-zinc-600' : 'bg-zinc-800 text-zinc-400 border-zinc-700')
+  }${isSelected ? ' ring-2 ring-amber-300' : ''}`;
+
+  if (slot.lastBtnClass !== btnClass) {
+    slot.btn.className = btnClass;
+    slot.lastBtnClass = btnClass;
+  }
+
+  setSlotPlayhead(slot, isPlayhead);
+
+  const ledClass = `seq-step-led w-2 h-2 rounded-full shrink-0 ${isActive ? 'bg-amber-300' : 'bg-zinc-950'}`;
+  if (slot.lastLedClass !== ledClass) {
+    slot.ledEl.className = ledClass;
+    slot.lastLedClass = ledClass;
+  }
+
+  let badgeClass = 'hidden';
+  let badgeText = '';
+  let badgeTitle = '';
+  if (hasMulti) {
+    badgeClass = 'text-[8px] px-1 rounded bg-black/50 text-amber-300 font-extrabold leading-tight';
+    badgeText = `×${eventCount}`;
+  } else if (hasMicro) {
+    badgeClass = 'text-[8px] text-cyan-200 leading-tight';
+    badgeText = '~';
+    badgeTitle = 'Microtimed event';
+  }
+  if (slot.lastBadgeClass !== badgeClass) {
+    slot.badgeEl.className = badgeClass;
+    slot.lastBadgeClass = badgeClass;
+  }
+  if (slot.lastBadgeText !== badgeText) {
+    slot.badgeEl.textContent = badgeText;
+    slot.lastBadgeText = badgeText;
+  }
+  if (slot.lastBadgeTitle !== badgeTitle) {
+    if (badgeTitle) {
+      slot.badgeEl.title = badgeTitle;
+    } else {
+      slot.badgeEl.removeAttribute('title');
+    }
+    slot.lastBadgeTitle = badgeTitle;
+  }
+
+  const autoClass = hasAuto
+    ? 'w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_4px_#34d399]'
+    : 'w-1.5 h-1.5';
+  const autoTitle = hasAuto ? 'Recorded X/Y Automation' : '';
+  if (slot.lastAutoClass !== autoClass) {
+    slot.autoDotEl.className = autoClass;
+    slot.lastAutoClass = autoClass;
+  }
+  if (slot.lastAutoTitle !== autoTitle) {
+    if (autoTitle) {
+      slot.autoDotEl.title = autoTitle;
+    } else {
+      slot.autoDotEl.removeAttribute('title');
+    }
+    slot.lastAutoTitle = autoTitle;
+  }
+}
+
+export function updateSequencerStepVisual(stepIndex) {
+  if (DECK_MODES[state.modeIndex] !== 'SEQ') {
+    sequencerGridDirty = true;
+    return;
+  }
+  if (!ensureSequencerGridBuilt()) return;
+  updateStepButtonVisual(stepIndex);
+}
+
+function updateSequencerPlayhead(stepIndex, autoChanged = false) {
+  if (DECK_MODES[state.modeIndex] !== 'SEQ') {
+    sequencerGridDirty = true;
+    return;
+  }
+  if (!ensureSequencerGridBuilt()) return;
+
+  if (sequencerGridDirty) {
+    renderSequencerGrid();
+    return;
+  }
+
+  const prevStep = lastRenderedPlayheadStep;
+  if (prevStep >= 0 && prevStep !== stepIndex) {
+    setSlotPlayhead(stepButtonPool[prevStep], false);
+  }
+  setSlotPlayhead(stepButtonPool[stepIndex], state.isPlaying);
+  if (autoChanged) {
+    updateStepButtonVisual(stepIndex);
+  }
+  lastRenderedPlayheadStep = state.isPlaying ? stepIndex : -1;
+}
+
 function handleVisualStep({ stepIndex, sceneIndex }) {
   const sceneTracks = state.scenes[sceneIndex];
   if (!sceneTracks) return;
   const activeTrackStep = sceneTracks[state.activeTrack][stepIndex];
 
   // Preserve PR06-boundary step-level X/Y automation record & replay on active track
+  let autoChanged = false;
   if (state.isRecording && state.joystick.isDragging) {
+    const hadAuto = activeTrackStep.autoX !== null || activeTrackStep.autoY !== null;
     activeTrackStep.autoX = state.joystick.x;
     activeTrackStep.autoY = state.joystick.y;
+    autoChanged = !hadAuto;
   } else if (!state.joystick.isDragging && activeTrackStep.autoX !== null && activeTrackStep.autoY !== null) {
     setJoystickPosition(activeTrackStep.autoX, activeTrackStep.autoY);
   }
 
-  renderSequencerGrid();
-  updateAllHUD();
+  updateSequencerPlayhead(stepIndex, autoChanged);
+  updateVisualStepHUD({ stepIndex, sceneIndex, autoChanged });
 }
 
 export const sequencerEngine = createSequencerEngine({
@@ -140,17 +431,21 @@ export function updateQuantizeButtons() {
   const qOn = Boolean(state.quantizeEnabled);
   const seqBtn = document.getElementById('btnSeqQuantize');
   if (seqBtn) {
-    seqBtn.textContent = qOn ? 'Q: ON' : 'Q: OFF';
-    seqBtn.className = qOn
+    const nextText = qOn ? 'Q: ON' : 'Q: OFF';
+    const nextCls = qOn
       ? 'hw-btn bg-cyan-500/20 border border-cyan-400/70 text-cyan-300 text-[10px] font-mono-tech font-extrabold px-2 py-0.5 rounded-md cursor-pointer'
       : 'hw-btn bg-amber-500/20 border border-amber-400/70 text-amber-300 text-[10px] font-mono-tech font-extrabold px-2 py-0.5 rounded-md cursor-pointer';
+    if (seqBtn.textContent !== nextText) seqBtn.textContent = nextText;
+    if (seqBtn.className !== nextCls) seqBtn.className = nextCls;
   }
   const trBtn = document.getElementById('btnTransportQuantize');
   if (trBtn) {
-    trBtn.textContent = qOn ? 'Q:ON' : 'Q:OFF';
-    trBtn.className = qOn
+    const nextText = qOn ? 'Q:ON' : 'Q:OFF';
+    const nextCls = qOn
       ? 'px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 text-[9px] font-extrabold cursor-pointer'
       : 'px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 text-[9px] font-extrabold cursor-pointer';
+    if (trBtn.textContent !== nextText) trBtn.textContent = nextText;
+    if (trBtn.className !== nextCls) trBtn.className = nextCls;
   }
 }
 
@@ -159,164 +454,60 @@ export function updateTransportIndicators() {
   const lbl = document.getElementById('transportStatusLabel');
   if (!led || !lbl) return;
 
+  let ledCls;
+  let lblText;
+  let lblCls;
   if (state.isRecording) {
-    led.className = 'w-2 h-2 rounded-full bg-red-500 rec-blink';
-    lbl.textContent = 'LIVE REC';
-    lbl.className = 'font-bold text-red-400';
+    ledCls = 'w-2 h-2 rounded-full bg-red-500 rec-blink';
+    lblText = 'LIVE REC';
+    lblCls = 'font-bold text-red-400';
   } else if (state.isPlaying) {
-    led.className = 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
-    lbl.textContent = 'RUNNING';
-    lbl.className = 'font-bold text-emerald-400';
+    ledCls = 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
+    lblText = 'RUNNING';
+    lblCls = 'font-bold text-emerald-400';
   } else {
-    led.className = 'w-2 h-2 rounded-full bg-zinc-700';
-    lbl.textContent = 'STOPPED';
-    lbl.className = 'font-bold text-zinc-400';
+    ledCls = 'w-2 h-2 rounded-full bg-zinc-700';
+    lblText = 'STOPPED';
+    lblCls = 'font-bold text-zinc-400';
   }
+  if (led.className !== ledCls) led.className = ledCls;
+  if (lbl.textContent !== lblText) lbl.textContent = lblText;
+  if (lbl.className !== lblCls) lbl.className = lblCls;
   updateQuantizeButtons();
 }
 
 export function renderSequencerGrid() {
-  const grid = document.getElementById('sequencerStepGrid');
-  if (!grid) return;
-  grid.innerHTML = '';
+  if (!ensureSequencerGridBuilt()) return;
 
-  const steps = state.scenes[state.currentScene][state.activeTrack];
-  const selectedStep = state.sequencerUI.selectedStep;
+  for (let i = 0; i < STEP_COUNT; i++) {
+    updateStepButtonVisual(i);
+  }
+  lastRenderedPlayheadStep = state.isPlaying ? state.currentStep : -1;
+  sequencerGridDirty = false;
 
-  steps.forEach((rawStep, i) => {
-    const stepData = migrateStep(rawStep, i);
-    const eventCount = stepData.events.length;
-    const isActive = eventCount > 0;
-    const hasMulti = eventCount > 1;
-    const hasMicro = stepData.events.some(ev => getSubStepOffset(ev.onsetStep) > 0.005);
-    const isPlayhead = state.isPlaying && state.currentStep === i;
-    const isSelected = selectedStep === i;
-    const isQuarter = i % 4 === 0;
-    const hasAuto = stepData.autoX !== null || stepData.autoY !== null;
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.dataset.stepIndex = String(i);
-    btn.className = `hw-btn h-13 sm:h-14 rounded-xl font-mono-tech text-xs font-extrabold flex flex-col items-center justify-between p-1.5 cursor-pointer border ${
-      isActive
-        ? (hasMulti ? 'bg-[#b5271a] text-white border-amber-300' : 'bg-[#d93829] text-white border-amber-300/80')
-        : (isQuarter ? 'bg-zinc-700 text-zinc-200 border-zinc-600' : 'bg-zinc-800 text-zinc-400 border-zinc-700')
-    } ${isPlayhead ? 'ring-2 ring-cyan-300 scale-[1.03]' : (isSelected ? 'ring-2 ring-amber-300' : '')}`;
-
-    const topLed = isPlayhead
-      ? 'bg-cyan-300 shadow-[0_0_8px_#67e8f9]'
-      : (isActive ? 'bg-amber-300' : 'bg-zinc-950');
-
-    const countBadge = hasMulti
-      ? `<span class="text-[8px] px-1 rounded bg-black/50 text-amber-300 font-extrabold leading-tight">×${eventCount}</span>`
-      : (hasMicro ? `<span class="text-[8px] text-cyan-200 leading-tight" title="Microtimed event">~</span>` : '');
-
-    const autoDot = hasAuto
-      ? `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_4px_#34d399]" title="Recorded X/Y Automation"></span>`
-      : `<span class="w-1.5 h-1.5"></span>`;
-
-    btn.innerHTML = `
-      <div class="flex items-center justify-between w-full gap-0.5">
-        <span class="w-2 h-2 rounded-full shrink-0 ${topLed}"></span>
-        ${countBadge}
-        ${autoDot}
-      </div>
-      <span>${String(i + 1).padStart(2, '0')}</span>
-    `;
-
-    // Support tap-to-toggle (safe on multi-event) + long-press to open Note Detail
-    let longPressTimer = null;
-    let longPressTriggered = false;
-
-    btn.addEventListener('pointerdown', () => {
-      longPressTriggered = false;
-      clearTimeout(longPressTimer);
-      longPressTimer = setTimeout(() => {
-        longPressTriggered = true;
-        openNoteDetailOverlay(i);
-      }, LONG_PRESS_MS);
-    });
-
-    const cancelLongPress = () => {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    };
-    btn.addEventListener('pointerup', cancelLongPress);
-    btn.addEventListener('pointercancel', cancelLongPress);
-    btn.addEventListener('pointerleave', cancelLongPress);
-
-    btn.addEventListener('click', () => {
-      if (longPressTriggered) {
-        longPressTriggered = false;
-        return;
-      }
-
-      // If Note Detail dock is already open, tapping any step selects it for inspection/editing
-      // without destructively toggling or flattening its events.
-      if (state.sequencerUI.detailOpen) {
-        state.sequencerUI.selectedStep = i;
-        state.sequencerUI.selectedEventId = null;
-        playClick(760);
-        renderNoteDetailOverlay();
-        renderSequencerGrid();
-        updateAllHUD();
-        return;
-      }
-
-      state.sequencerUI.selectedStep = i;
-      state.sequencerUI.selectedEventId = null;
-      const defaultMidi = getDefaultStepMidi();
-      const res = toggleDefaultStep(
-        state.scenes[state.currentScene],
-        state.activeTrack,
-        i,
-        [defaultMidi]
-      );
-
-      if (res.action === 'added' && res.event) {
-        const aud = auditionTrackEvent(state.activeTrack, res.event);
-        if (!aud.triggered) {
-          state.sequencerUI.feedbackText = aud.reason === 'TRACK_MUTED'
-            ? `STEP ${String(i + 1).padStart(2, '0')} ADDED · TRK ${state.activeTrack + 1} MUTED (SILENT)`
-            : `STEP ${String(i + 1).padStart(2, '0')} ADDED · TRK ${state.activeTrack + 1} UNASSIGNED (SILENT)`;
-        } else {
-          state.sequencerUI.feedbackText = `STEP ${String(i + 1).padStart(2, '0')} ON (${formatMidiNote(defaultMidi)})`;
-        }
-        renderSequencerGrid();
-        updateAllHUD();
-      } else if (res.action === 'removed') {
-        playClick(480);
-        state.sequencerUI.feedbackText = `STEP ${String(i + 1).padStart(2, '0')} CLEARED`;
-        renderSequencerGrid();
-        updateAllHUD();
-      } else if (res.action === 'open_detail') {
-        // Multi-event step: NEVER flatten or delete silently; open Note Detail!
-        openNoteDetailOverlay(i);
-      }
-    });
-
-    grid.appendChild(btn);
-  });
-
-  const stepStr = String(selectedStep + 1).padStart(2, '0');
+  const stepStr = String(state.sequencerUI.selectedStep + 1).padStart(2, '0');
   const detailBtn = document.getElementById('btnStepDetail');
   if (detailBtn) {
-    detailBtn.textContent = `DETAIL S${stepStr}`;
-    detailBtn.className = state.sequencerUI.detailOpen
+    const nextText = `DETAIL S${stepStr}`;
+    const nextCls = state.sequencerUI.detailOpen
       ? 'hw-btn bg-amber-400 text-black border border-amber-200 text-[10px] font-mono-tech font-extrabold px-2 py-1 rounded-lg cursor-pointer'
       : 'hw-btn bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-amber-400/50 text-[10px] font-mono-tech font-bold px-2 py-1 rounded-lg cursor-pointer';
+    if (detailBtn.textContent !== nextText) detailBtn.textContent = nextText;
+    if (detailBtn.className !== nextCls) detailBtn.className = nextCls;
   }
 
   const copyBtn = document.getElementById('btnCopyScene');
   if (copyBtn) {
-    copyBtn.className = state.sequencerUI.copyOverlayOpen
+    const nextCls = state.sequencerUI.copyOverlayOpen
       ? 'hw-btn bg-cyan-400 text-black text-[10px] font-mono-tech font-extrabold px-2 py-1 rounded-lg cursor-pointer'
       : 'hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white text-[10px] font-mono-tech font-bold px-2 py-1 rounded-lg cursor-pointer';
+    if (copyBtn.className !== nextCls) copyBtn.className = nextCls;
   }
 
   const dockStepTag = document.getElementById('seqDockStepTag');
   if (dockStepTag) {
-    dockStepTag.textContent = `STEP ${stepStr}`;
+    const nextTag = `STEP ${stepStr}`;
+    if (dockStepTag.textContent !== nextTag) dockStepTag.textContent = nextTag;
   }
 }
 

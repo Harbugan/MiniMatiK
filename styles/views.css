@@ -135,3 +135,49 @@ canvas#leftSampleWaveform {
   height: 18px;
   touch-action: none;
 }
+
+/* Zero-class-churn playhead highlights (avoids Tailwind Play CDN MutationObserver overhead) */
+.seq-step-btn[data-playhead="1"] {
+  box-shadow: 0 0 0 2px #67e8f9;
+  transform: scale(1.03);
+}
+.seq-step-btn[data-playhead="1"] .seq-step-led {
+  background-color: #67e8f9;
+  box-shadow: 0 0 8px #67e8f9;
+}
+
+.overview-grid-host[data-playhead-step="0"] .overview-cell[data-step="0"],
+.overview-grid-host[data-playhead-step="1"] .overview-cell[data-step="1"],
+.overview-grid-host[data-playhead-step="2"] .overview-cell[data-step="2"],
+.overview-grid-host[data-playhead-step="3"] .overview-cell[data-step="3"],
+.overview-grid-host[data-playhead-step="4"] .overview-cell[data-step="4"],
+.overview-grid-host[data-playhead-step="5"] .overview-cell[data-step="5"],
+.overview-grid-host[data-playhead-step="6"] .overview-cell[data-step="6"],
+.overview-grid-host[data-playhead-step="7"] .overview-cell[data-step="7"],
+.overview-grid-host[data-playhead-step="8"] .overview-cell[data-step="8"],
+.overview-grid-host[data-playhead-step="9"] .overview-cell[data-step="9"],
+.overview-grid-host[data-playhead-step="10"] .overview-cell[data-step="10"],
+.overview-grid-host[data-playhead-step="11"] .overview-cell[data-step="11"],
+.overview-grid-host[data-playhead-step="12"] .overview-cell[data-step="12"],
+.overview-grid-host[data-playhead-step="13"] .overview-cell[data-step="13"],
+.overview-grid-host[data-playhead-step="14"] .overview-cell[data-step="14"],
+.overview-grid-host[data-playhead-step="15"] .overview-cell[data-step="15"],
+.mutate-auto-bar[data-playhead-step="0"] .mutate-auto-cell[data-step="0"],
+.mutate-auto-bar[data-playhead-step="1"] .mutate-auto-cell[data-step="1"],
+.mutate-auto-bar[data-playhead-step="2"] .mutate-auto-cell[data-step="2"],
+.mutate-auto-bar[data-playhead-step="3"] .mutate-auto-cell[data-step="3"],
+.mutate-auto-bar[data-playhead-step="4"] .mutate-auto-cell[data-step="4"],
+.mutate-auto-bar[data-playhead-step="5"] .mutate-auto-cell[data-step="5"],
+.mutate-auto-bar[data-playhead-step="6"] .mutate-auto-cell[data-step="6"],
+.mutate-auto-bar[data-playhead-step="7"] .mutate-auto-cell[data-step="7"],
+.mutate-auto-bar[data-playhead-step="8"] .mutate-auto-cell[data-step="8"],
+.mutate-auto-bar[data-playhead-step="9"] .mutate-auto-cell[data-step="9"],
+.mutate-auto-bar[data-playhead-step="10"] .mutate-auto-cell[data-step="10"],
+.mutate-auto-bar[data-playhead-step="11"] .mutate-auto-cell[data-step="11"],
+.mutate-auto-bar[data-playhead-step="12"] .mutate-auto-cell[data-step="12"],
+.mutate-auto-bar[data-playhead-step="13"] .mutate-auto-cell[data-step="13"],
+.mutate-auto-bar[data-playhead-step="14"] .mutate-auto-cell[data-step="14"],
+.mutate-auto-bar[data-playhead-step="15"] .mutate-auto-cell[data-step="15"] {
+  box-shadow: 0 0 0 1px #67e8f9;
+}
+

@@ -15,6 +15,8 @@ import {
   initSequencer,
   renderSequencerGrid,
   renderNoteDetailOverlay,
+  updateSequencerStepVisual,
+  cancelAllStepLongPresses,
   startTransport,
   stopTransport,
   stepSceneSelection,
@@ -47,8 +49,11 @@ export function switchDeckMode(idx) {
   if (modeName !== 'SAMPLER' && state.samplerUI.overlayMode && !isSamplerBusy()) {
     closeSamplerOverlay();
   }
-  if (modeName !== 'SEQ' && hasOpenSequencerOverlay()) {
-    closeSequencerOverlays();
+  if (modeName !== 'SEQ') {
+    cancelAllStepLongPresses();
+    if (hasOpenSequencerOverlay()) {
+      closeSequencerOverlays();
+    }
   }
 
   // 4-position rotary pointer angles
@@ -70,6 +75,10 @@ export function switchDeckMode(idx) {
   const activePanel = document.getElementById(`deck-${modeName}`);
   activePanel.classList.remove('hidden');
   activePanel.classList.add('flex');
+
+  if (modeName === 'SEQ') {
+    renderSequencerGrid();
+  }
 
   updateAllHUD();
 }
@@ -245,7 +254,10 @@ function bootApp() {
   });
   initChordMatiK();
   initSequencer();
-  initMutate({ onAutomationCleared: renderSequencerGrid });
+  initMutate({
+    onAutomationCleared: renderSequencerGrid,
+    onAutoStepRecorded: updateSequencerStepVisual
+  });
 
   renderTrackBar();
   renderSoundbankGrid();

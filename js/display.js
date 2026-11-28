@@ -5,6 +5,19 @@
  * Renders passive HUD readouts, mode-reactive contextual panels (waveform,
  * scene overview, Note Detail event list, Copy Scene preview/warnings,
  * ChordMatiK status, Mutator 2D X/Y radar), and the Canvas 2D PS1 polyhedron.
+ *
+ * Performance architecture:
+ * - Static HUD elements are cached and updated via change-guarded setters to
+ *   prevent redundant style invalidation and Tailwind Play CDN observer churn.
+ * - Each contextual left-panel view is mounted once per view key and updated
+ *   incrementally through direct element references (zero innerHTML thrashing
+ *   during playback, live recording, joystick movement, or slider drags).
+ * - Sequencer visual steps use the lightweight updateVisualStepHUD() path that
+ *   touches only the playhead badge and the changed playhead column/cells.
+ * - Sample peak waveforms are cached and redrawn only when slot buffer, color,
+ *   or preview state actually changes.
+ * - PS1 Canvas 2D caches sky gradients, reuses pre-allocated vertex/face buffers,
+ *   normalizes motion with delta time, and caps refresh at ~60fps for 120Hz iPads.
  */
 import {
   state,
@@ -58,17 +71,81 @@ const POLY_FACES = [
   { v: [9, 5, 8], rgb: [242, 153, 74] }
 ];
 
+const TONE_COLORS = {
+  neutral: 'text-zinc-300 border-zinc-700/80 bg-zinc-900/70',
+  success: 'text-emerald-300 border-emerald-500/50 bg-emerald-950/50',
+  warn: 'text-amber-300 border-amber-500/50 bg-amber-950/40',
+  error: 'text-red-300 border-red-500/60 bg-red-950/60'
+};
+
+// Pre-allocated PS1 projection buffers (zero per-frame allocations)
+const projectedVerts = POLY_VERTS.map(() => ({ x: 0, y: 0, z: 0 }));
+const sortedFaces = POLY_FACES.map(f => ({ f, v0: null, v1: null, v2: null, z: 0 }));
+
 let rotY = 0;
 let ps1Canvas = null;
 let ps1Ctx = null;
+let skyNormalGrad = null;
+let skyAlertGrad = null;
+let skyGradHeight = 0;
 let rafRunning = false;
+let lastRafTimestamp = 0;
+let cachedLoadedCount = 0;
 
-function escHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+// Cached static DOM elements by ID
+const domCache = new Map();
+
+// Persistent Left Context Panel view state
+let activePanelKey = null;
+let panelRefs = null;
+let lastWaveformCanvas = null;
+let lastWaveformBuffer = undefined;
+let lastWaveformColor = null;
+let lastWaveformPreviewing = null;
+let lastOverviewPlayhead = -1;
+let lastMutatePlayhead = -1;
+
+function getEl(id) {
+  let el = domCache.get(id);
+  if (el && el.isConnected) return el;
+  el = document.getElementById(id);
+  if (el) {
+    domCache.set(id, el);
+  } else {
+    domCache.delete(id);
+  }
+  return el;
+}
+
+function setText(el, text) {
+  if (!el) return;
+  const str = String(text);
+  if (el.firstChild && el.firstChild.nodeType === 3 && el.childNodes.length === 1) {
+    if (el.firstChild.nodeValue !== str) {
+      el.firstChild.nodeValue = str;
+    }
+  } else if (el.textContent !== str) {
+    el.textContent = str;
+  }
+}
+
+function setTextById(id, text) {
+  setText(getEl(id), text);
+}
+
+function setClass(el, cls) {
+  if (!el) return;
+  if (el.className !== cls) {
+    el.className = cls;
+  }
+}
+
+function setHidden(el, hidden) {
+  if (!el) return;
+  const hasHidden = el.classList.contains('hidden');
+  if (hasHidden !== hidden) {
+    el.classList.toggle('hidden', hidden);
+  }
 }
 
 function formatRecordTimer(ms) {
@@ -88,8 +165,9 @@ function summarizeScene(sceneIndex) {
   let autoSteps = 0;
   for (let t = 0; t < TRACK_COUNT; t++) {
     let trackHasData = false;
+    const trackSteps = scene[t];
     for (let s = 0; s < STEP_COUNT; s++) {
-      const step = migrateStep(scene[t][s], s);
+      const step = migrateStep(trackSteps[s], s);
       if (step.events.length > 0) {
         totalEvents += step.events.length;
         trackHasData = true;
@@ -104,11 +182,24 @@ function summarizeScene(sceneIndex) {
   return { activeTracks, totalEvents, autoSteps };
 }
 
-function drawSampleWaveform(buffer, color = '#67e8f9', isPreviewing = false) {
-  const canvas = document.getElementById('leftSampleWaveform');
+function drawSampleWaveform(canvas, buffer, color = '#67e8f9', isPreviewing = false) {
   if (!canvas) return;
+  if (
+    canvas === lastWaveformCanvas &&
+    buffer === lastWaveformBuffer &&
+    color === lastWaveformColor &&
+    isPreviewing === lastWaveformPreviewing
+  ) {
+    return;
+  }
+
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+
+  lastWaveformCanvas = canvas;
+  lastWaveformBuffer = buffer;
+  lastWaveformColor = color;
+  lastWaveformPreviewing = isPreviewing;
 
   const w = canvas.width;
   const h = canvas.height;
@@ -157,168 +248,361 @@ function drawSampleWaveform(buffer, color = '#67e8f9', isPreviewing = false) {
   }
 }
 
-function buildSceneOverviewHtml(sceneIndex, { compact = false, showPlayhead = false } = {}) {
+function createSceneOverviewGridDom(container) {
+  container.classList.add('overview-grid-host');
+  container.dataset.playheadStep = '-1';
+  const trkLabels = [];
+  const cells = [];
+
+  for (let t = 0; t < TRACK_COUNT; t++) {
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-1.5 leading-none';
+
+    const lbl = document.createElement('span');
+    lbl.className = 'text-[8px] w-4 shrink-0 text-zinc-500';
+    lbl.textContent = `T${t + 1}`;
+    row.appendChild(lbl);
+    trkLabels.push(lbl);
+
+    const grid = document.createElement('div');
+    grid.className = 'grid grid-cols-16 gap-0.5 flex-1';
+    grid.style.gridTemplateColumns = 'repeat(16, minmax(0, 1fr))';
+
+    const rowCells = [];
+    for (let s = 0; s < STEP_COUNT; s++) {
+      const cell = document.createElement('span');
+      cell.dataset.step = String(s);
+      cell.className = 'overview-cell h-[7px] rounded-[2px] bg-zinc-800/80';
+      grid.appendChild(cell);
+      rowCells.push(cell);
+    }
+    cells.push(rowCells);
+
+    row.appendChild(grid);
+    container.appendChild(row);
+  }
+
+  return { container, trkLabels, cells };
+}
+
+function setGridPlayheadStep(gridRefs, stepIdx) {
+  if (!gridRefs || !gridRefs.container) return;
+  const val = (typeof stepIdx === 'number' && stepIdx >= 0) ? String(stepIdx) : '-1';
+  if (gridRefs.container.dataset.playheadStep !== val) {
+    gridRefs.container.dataset.playheadStep = val;
+  }
+}
+
+function computeOverviewCellClass(scene, t, s, { compact }) {
+  const step = migrateStep(scene[t][s], s);
+  const count = step.events.length;
+  const hasAuto = step.autoX !== null || step.autoY !== null;
+  const isActiveTrk = t === state.activeTrack;
+  const isSelStep = !compact && isActiveTrk && state.sequencerUI.selectedStep === s;
+
+  let bg = (s % 4 === 0) ? 'bg-zinc-700/80' : 'bg-zinc-800/80';
+  if (count > 1) {
+    bg = 'bg-amber-400';
+  } else if (count === 1) {
+    bg = isActiveTrk ? 'bg-[#d93829]' : 'bg-emerald-400/85';
+  } else if (hasAuto) {
+    bg = 'bg-cyan-500/50';
+  }
+
+  if (isSelStep) return `overview-cell h-[7px] rounded-[2px] ${bg} ring-1 ring-amber-300`;
+  return `overview-cell h-[7px] rounded-[2px] ${bg}`;
+}
+
+function syncSceneOverviewGrid(gridRefs, sceneIndex, { compact = false, showPlayhead = false } = {}) {
   const scene = state.scenes[sceneIndex];
-  if (!scene) return '';
-  let rowsHtml = '';
+  if (!scene || !gridRefs) return;
+
   for (let t = 0; t < TRACK_COUNT; t++) {
     const isActiveTrk = t === state.activeTrack;
     const trk = state.tracks[t];
-    let cells = '';
-    for (let s = 0; s < STEP_COUNT; s++) {
-      const step = migrateStep(scene[t][s], s);
-      const count = step.events.length;
-      const hasAuto = step.autoX !== null || step.autoY !== null;
-      const isPlayhead = showPlayhead && state.isPlaying && state.currentStep === s;
-      const isSelStep = !compact && isActiveTrk && state.sequencerUI.selectedStep === s;
-
-      let bg = (s % 4 === 0) ? 'bg-zinc-700/80' : 'bg-zinc-800/80';
-      if (count > 1) {
-        bg = 'bg-amber-400';
-      } else if (count === 1) {
-        bg = isActiveTrk ? 'bg-[#d93829]' : 'bg-emerald-400/85';
-      } else if (hasAuto) {
-        bg = 'bg-cyan-500/50';
-      }
-
-      const ring = isPlayhead
-        ? 'ring-1 ring-cyan-300'
-        : (isSelStep ? 'ring-1 ring-amber-300' : '');
-
-      cells += `<span class="h-[7px] rounded-[2px] ${bg} ${ring}"></span>`;
-    }
     const trkLabelColor = trk.muted
-      ? 'text-red-400'
-      : (isActiveTrk ? 'text-amber-300 font-extrabold' : 'text-zinc-500');
-    rowsHtml += `
-      <div class="flex items-center gap-1.5 leading-none">
-        <span class="text-[8px] w-4 shrink-0 ${trkLabelColor}">T${t + 1}</span>
-        <div class="grid grid-cols-16 gap-0.5 flex-1" style="grid-template-columns: repeat(16, minmax(0, 1fr));">${cells}</div>
+      ? 'text-[8px] w-4 shrink-0 text-red-400'
+      : (isActiveTrk ? 'text-[8px] w-4 shrink-0 text-amber-300 font-extrabold' : 'text-[8px] w-4 shrink-0 text-zinc-500');
+    setClass(gridRefs.trkLabels[t], trkLabelColor);
+
+    const rowCells = gridRefs.cells[t];
+    for (let s = 0; s < STEP_COUNT; s++) {
+      setClass(rowCells[s], computeOverviewCellClass(scene, t, s, { compact }));
+    }
+  }
+  setGridPlayheadStep(gridRefs, showPlayhead && state.isPlaying ? state.currentStep : -1);
+}
+
+function resetPanelMount(panel, key) {
+  activePanelKey = key;
+  lastWaveformCanvas = null;
+  lastWaveformBuffer = undefined;
+  lastWaveformColor = null;
+  lastWaveformPreviewing = null;
+  lastOverviewPlayhead = -1;
+  lastMutatePlayhead = -1;
+  domCache.delete('leftXyReadout');
+  domCache.delete('leftXyRadarDot');
+  domCache.delete('leftRecordTimer');
+  panel.textContent = '';
+}
+
+function mountSamplerRecordView(panel) {
+  resetPanelMount(panel, 'sampler:record');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1">
+      <span class="font-extrabold text-amber-300">SAMPLER // MIC CAPTURE</span>
+      <span data-ref="slotLabel" class="text-zinc-400"></span>
+    </div>
+    <div class="my-auto bg-black/60 border border-red-500/40 rounded-lg p-3 flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span data-ref="dot" class="w-2.5 h-2.5 rounded-full"></span>
+          <span data-ref="title" class="text-xs font-extrabold tracking-wider"></span>
+        </div>
+        <span id="leftRecordTimer" data-ref="timer" class="text-2xl font-extrabold text-amber-300 tabular-nums"></span>
+      </div>
+      <div data-ref="sub" class="text-[10px] text-zinc-300"></div>
+    </div>
+    <div data-ref="feedback" class="text-[9px] px-2 py-1 rounded border truncate"></div>
+  `;
+  panelRefs = {
+    slotLabel: panel.querySelector('[data-ref="slotLabel"]'),
+    dot: panel.querySelector('[data-ref="dot"]'),
+    title: panel.querySelector('[data-ref="title"]'),
+    timer: panel.querySelector('[data-ref="timer"]'),
+    sub: panel.querySelector('[data-ref="sub"]'),
+    feedback: panel.querySelector('[data-ref="feedback"]')
+  };
+}
+
+function mountSamplerDecodingView(panel) {
+  resetPanelMount(panel, 'sampler:decoding');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1">
+      <span class="font-extrabold text-cyan-300">SAMPLER // PROCESSING</span>
+      <span data-ref="slotLabel" class="text-zinc-400"></span>
+    </div>
+    <div class="my-auto bg-black/60 border border-cyan-500/40 rounded-lg p-3 text-center flex flex-col gap-1.5">
+      <div class="text-xs font-extrabold text-cyan-300 tracking-wider animate-pulse">DECODING AUDIO BUFFER...</div>
+      <div data-ref="fileNote" class="text-[10px] text-zinc-300 truncate"></div>
+      <div data-ref="bankNote" class="text-[9px] text-zinc-500"></div>
+    </div>
+    <div data-ref="feedback" class="text-[9px] px-2 py-1 rounded border truncate"></div>
+  `;
+  panelRefs = {
+    slotLabel: panel.querySelector('[data-ref="slotLabel"]'),
+    fileNote: panel.querySelector('[data-ref="fileNote"]'),
+    bankNote: panel.querySelector('[data-ref="bankNote"]'),
+    feedback: panel.querySelector('[data-ref="feedback"]')
+  };
+}
+
+function mountSamplerClearView(panel) {
+  resetPanelMount(panel, 'sampler:clear');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[10px] border-b border-red-500/40 pb-1">
+      <span data-ref="title" class="font-extrabold text-red-400"></span>
+      <span class="text-zinc-400">CONFIRM ON RIGHT</span>
+    </div>
+    <div class="my-auto bg-red-950/55 border border-red-500/70 rounded-lg p-2.5 flex flex-col gap-1.5">
+      <div data-ref="slotInfo" class="text-xs font-extrabold text-white truncate"></div>
+      <div data-ref="affectedText" class="text-[10px] font-bold text-amber-300"></div>
+      <div class="text-[9px] text-red-200/90">Other soundbank slots remain intact. Tap CONFIRM CLEAR or CANCEL on the right surface.</div>
+    </div>
+    <div data-ref="feedback" class="text-[9px] px-2 py-1 rounded border truncate"></div>
+  `;
+  panelRefs = {
+    title: panel.querySelector('[data-ref="title"]'),
+    slotInfo: panel.querySelector('[data-ref="slotInfo"]'),
+    affectedText: panel.querySelector('[data-ref="affectedText"]'),
+    feedback: panel.querySelector('[data-ref="feedback"]')
+  };
+}
+
+function mountSamplerAssignView(panel) {
+  resetPanelMount(panel, 'sampler:assign');
+  let trackCells = '';
+  for (let t = 0; t < TRACK_COUNT; t++) {
+    trackCells += `
+      <div data-ref="trkBox-${t}" class="rounded border px-1 py-1 text-center">
+        <div class="text-[9px] font-extrabold">T${t + 1}</div>
+        <div data-ref="trkCode-${t}" class="text-[8px]">--</div>
       </div>
     `;
   }
-  return rowsHtml;
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[10px] border-b border-blue-500/40 pb-1">
+      <span data-ref="title" class="font-extrabold text-cyan-300"></span>
+      <span class="text-zinc-400">T1–T7</span>
+    </div>
+    <div class="my-auto flex flex-col gap-2">
+      <div data-ref="slotInfo" class="text-[11px] font-bold text-white truncate"></div>
+      <div class="grid grid-cols-7 gap-1">${trackCells}</div>
+      <div class="text-[9px] text-zinc-400">Green = already assigned · Amber = replaces existing track sample.</div>
+    </div>
+    <div data-ref="feedback" class="text-[9px] px-2 py-1 rounded border truncate"></div>
+  `;
+  const trackBoxes = [];
+  for (let t = 0; t < TRACK_COUNT; t++) {
+    trackBoxes.push({
+      box: panel.querySelector(`[data-ref="trkBox-${t}"]`),
+      code: panel.querySelector(`[data-ref="trkCode-${t}"]`)
+    });
+  }
+  panelRefs = {
+    title: panel.querySelector('[data-ref="title"]'),
+    slotInfo: panel.querySelector('[data-ref="slotInfo"]'),
+    trackBoxes,
+    feedback: panel.querySelector('[data-ref="feedback"]')
+  };
+}
+
+function mountSamplerLoadedView(panel) {
+  resetPanelMount(panel, 'sampler:loaded');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1 gap-2">
+      <span data-ref="title" class="font-extrabold text-emerald-300 truncate"></span>
+      <span data-ref="badge" class="text-[9px] px-1.5 py-0.5 rounded shrink-0"></span>
+    </div>
+    <div class="flex flex-col gap-1.5 my-1">
+      <canvas id="leftSampleWaveform" width="320" height="54"></canvas>
+      <div class="grid grid-cols-3 gap-1.5 text-[9px]">
+        <div class="bg-black/50 border border-zinc-800 rounded px-1.5 py-1">
+          <div class="text-zinc-500">ASSIGNED</div>
+          <div data-ref="assigned" class="font-bold text-amber-300 truncate"></div>
+        </div>
+        <div class="bg-black/50 border border-zinc-800 rounded px-1.5 py-1">
+          <div class="text-zinc-500">FORMAT</div>
+          <div data-ref="format" class="font-bold text-cyan-300 truncate"></div>
+        </div>
+        <div class="bg-black/50 border border-zinc-800 rounded px-1.5 py-1">
+          <div class="text-zinc-500">BANK FILL</div>
+          <div data-ref="bankFill" class="font-bold text-emerald-300"></div>
+        </div>
+      </div>
+    </div>
+    <div data-ref="feedback" class="text-[9px] px-2 py-1 rounded border truncate"></div>
+  `;
+  panelRefs = {
+    title: panel.querySelector('[data-ref="title"]'),
+    badge: panel.querySelector('[data-ref="badge"]'),
+    canvas: panel.querySelector('#leftSampleWaveform'),
+    assigned: panel.querySelector('[data-ref="assigned"]'),
+    format: panel.querySelector('[data-ref="format"]'),
+    bankFill: panel.querySelector('[data-ref="bankFill"]'),
+    feedback: panel.querySelector('[data-ref="feedback"]')
+  };
+}
+
+function mountSamplerEmptyView(panel) {
+  resetPanelMount(panel, 'sampler:empty');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1 gap-2">
+      <span data-ref="title" class="font-extrabold text-amber-300 truncate"></span>
+      <span data-ref="bank" class="text-[9px] text-zinc-400 shrink-0"></span>
+    </div>
+    <div class="flex flex-col gap-1.5 my-1">
+      <canvas id="leftSampleWaveform" width="320" height="54"></canvas>
+      <div data-ref="bannerBox" class="bg-black/55 border rounded px-2 py-1.5 flex flex-col gap-0.5">
+        <div data-ref="bannerText" class="text-[10px] font-bold text-white truncate"></div>
+        <div data-ref="routingHint" class="text-[9px] text-cyan-300 truncate"></div>
+      </div>
+    </div>
+    <div data-ref="feedback" class="text-[9px] px-2 py-1 rounded border truncate"></div>
+  `;
+  panelRefs = {
+    title: panel.querySelector('[data-ref="title"]'),
+    bank: panel.querySelector('[data-ref="bank"]'),
+    canvas: panel.querySelector('#leftSampleWaveform'),
+    bannerBox: panel.querySelector('[data-ref="bannerBox"]'),
+    bannerText: panel.querySelector('[data-ref="bannerText"]'),
+    routingHint: panel.querySelector('[data-ref="routingHint"]'),
+    feedback: panel.querySelector('[data-ref="feedback"]')
+  };
 }
 
 function renderLeftSamplerContext(panel) {
   const ui = state.samplerUI;
-  const loadedCount = getLoadedCount();
+  const loadedCount = cachedLoadedCount;
   const loadedStr = String(loadedCount).padStart(2, '0');
   const slotIdx = ui.overlayMode ? ui.targetSlot : state.selectedSlot;
   const slot = state.soundbank[slotIdx];
   const slotNum = formatSlotNumber(slotIdx);
   const activeTrk = state.tracks[state.activeTrack];
-  const toneColors = {
-    neutral: 'text-zinc-300 border-zinc-700/80 bg-zinc-900/70',
-    success: 'text-emerald-300 border-emerald-500/50 bg-emerald-950/50',
-    warn: 'text-amber-300 border-amber-500/50 bg-amber-950/40',
-    error: 'text-red-300 border-red-500/60 bg-red-950/60'
-  };
-  const fbClass = toneColors[ui.feedbackTone] || toneColors.neutral;
+  const fbClass = `text-[9px] px-2 py-1 rounded border ${TONE_COLORS[ui.feedbackTone] || TONE_COLORS.neutral} truncate`;
 
   if (ui.overlayMode === 'record') {
+    if (activePanelKey !== 'sampler:record') mountSamplerRecordView(panel);
     const statusMap = {
       requesting: { title: 'REQUESTING MICROPHONE...', sub: 'Allow microphone permission on device', color: 'text-amber-300', dot: 'bg-amber-400 animate-pulse' },
       recording: { title: '● RECORDING LIVE', sub: 'Use RIGHT control: ■ STOP & SAVE or CANCEL', color: 'text-red-400', dot: 'bg-red-500 rec-blink' },
       stopping: { title: 'STOPPING CAPTURE...', sub: 'Releasing microphone & decoding audio', color: 'text-cyan-300', dot: 'bg-cyan-400 animate-pulse' }
     };
     const st = statusMap[ui.recordStatus] || statusMap.recording;
-    panel.innerHTML = `
-      <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1">
-        <span class="font-extrabold text-amber-300">SAMPLER // MIC CAPTURE</span>
-        <span class="text-zinc-400">TARGET SLOT ${slotNum}</span>
-      </div>
-      <div class="my-auto bg-black/60 border border-red-500/40 rounded-lg p-3 flex flex-col gap-2">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full ${st.dot}"></span>
-            <span class="text-xs font-extrabold tracking-wider ${st.color}">${st.title}</span>
-          </div>
-          <span id="leftRecordTimer" class="text-2xl font-extrabold text-amber-300 tabular-nums">${formatRecordTimer(ui.recordElapsedMs)}</span>
-        </div>
-        <div class="text-[10px] text-zinc-300">${st.sub}</div>
-      </div>
-      <div class="text-[9px] px-2 py-1 rounded border ${fbClass} truncate">${escHtml(ui.feedbackText)}</div>
-    `;
+    setText(panelRefs.slotLabel, `TARGET SLOT ${slotNum}`);
+    setClass(panelRefs.dot, `w-2.5 h-2.5 rounded-full ${st.dot}`);
+    setText(panelRefs.title, st.title);
+    setClass(panelRefs.title, `text-xs font-extrabold tracking-wider ${st.color}`);
+    setText(panelRefs.timer, formatRecordTimer(ui.recordElapsedMs));
+    setText(panelRefs.sub, st.sub);
+    setClass(panelRefs.feedback, fbClass);
+    setText(panelRefs.feedback, ui.feedbackText);
     return;
   }
 
   if (ui.overlayMode === 'decoding') {
-    const fileNote = ui.decodingFileName ? `FILE: ${escHtml(ui.decodingFileName)}` : 'DECODING CAPTURED AUDIO';
-    panel.innerHTML = `
-      <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1">
-        <span class="font-extrabold text-cyan-300">SAMPLER // PROCESSING</span>
-        <span class="text-zinc-400">SLOT ${slotNum}</span>
-      </div>
-      <div class="my-auto bg-black/60 border border-cyan-500/40 rounded-lg p-3 text-center flex flex-col gap-1.5">
-        <div class="text-xs font-extrabold text-cyan-300 tracking-wider animate-pulse">DECODING AUDIO BUFFER...</div>
-        <div class="text-[10px] text-zinc-300 truncate">${fileNote}</div>
-        <div class="text-[9px] text-zinc-500">Validating real audio buffer into bank (${loadedStr}/19)</div>
-      </div>
-      <div class="text-[9px] px-2 py-1 rounded border ${fbClass} truncate">${escHtml(ui.feedbackText)}</div>
-    `;
+    if (activePanelKey !== 'sampler:decoding') mountSamplerDecodingView(panel);
+    setText(panelRefs.slotLabel, `SLOT ${slotNum}`);
+    setText(panelRefs.fileNote, ui.decodingFileName ? `FILE: ${ui.decodingFileName}` : 'DECODING CAPTURED AUDIO');
+    setText(panelRefs.bankNote, `Validating real audio buffer into bank (${loadedStr}/19)`);
+    setClass(panelRefs.feedback, fbClass);
+    setText(panelRefs.feedback, ui.feedbackText);
     return;
   }
 
   if (ui.overlayMode === 'clear' && slot && slot.loaded) {
+    if (activePanelKey !== 'sampler:clear') mountSamplerClearView(panel);
     const refTracks = getTracksForSlot(state.tracks, slotIdx);
     const affectedText = refTracks.length > 0
       ? `UNASSIGNS TRACKS: ${refTracks.map(t => `T${t + 1}`).join(', ')}`
       : 'NO TRACKS CURRENTLY ASSIGNED TO THIS SLOT';
-    panel.innerHTML = `
-      <div class="flex items-center justify-between text-[10px] border-b border-red-500/40 pb-1">
-        <span class="font-extrabold text-red-400">⚠ DESTRUCTIVE WARNING // CLEAR SLOT ${slotNum}</span>
-        <span class="text-zinc-400">CONFIRM ON RIGHT</span>
-      </div>
-      <div class="my-auto bg-red-950/55 border border-red-500/70 rounded-lg p-2.5 flex flex-col gap-1.5">
-        <div class="text-xs font-extrabold text-white truncate">S${slotNum}: "${escHtml(slot.name)}" (${formatDuration(slot.duration)})</div>
-        <div class="text-[10px] font-bold text-amber-300">${affectedText}</div>
-        <div class="text-[9px] text-red-200/90">Other soundbank slots remain intact. Tap CONFIRM CLEAR or CANCEL on the right surface.</div>
-      </div>
-      <div class="text-[9px] px-2 py-1 rounded border ${fbClass} truncate">${escHtml(ui.feedbackText)}</div>
-    `;
+    setText(panelRefs.title, `⚠ DESTRUCTIVE WARNING // CLEAR SLOT ${slotNum}`);
+    setText(panelRefs.slotInfo, `S${slotNum}: "${slot.name}" (${formatDuration(slot.duration)})`);
+    setText(panelRefs.affectedText, affectedText);
+    setClass(panelRefs.feedback, fbClass);
+    setText(panelRefs.feedback, ui.feedbackText);
     return;
   }
 
   if (ui.overlayMode === 'assign' && slot && slot.loaded) {
-    let trackCells = '';
-    state.tracks.forEach((trk, idx) => {
+    if (activePanelKey !== 'sampler:assign') mountSamplerAssignView(panel);
+    setText(panelRefs.title, `ASSIGN S${slotNum} → SELECT TRACK ON RIGHT`);
+    setText(panelRefs.slotInfo, `"${slot.name}" (${formatDuration(slot.duration)})`);
+    for (let t = 0; t < TRACK_COUNT; t++) {
+      const trk = state.tracks[t];
       const isSame = trk.assignedSlot === slotIdx;
       const hasOther = trk.assignedSlot !== null && trk.assignedSlot !== slotIdx;
       const code = trk.assignedSlot !== null ? `S${formatSlotNumber(trk.assignedSlot)}` : '--';
       const boxCls = isSame
-        ? 'bg-emerald-950/70 border-emerald-400 text-emerald-200'
-        : (hasOther ? 'bg-amber-950/50 border-amber-400/60 text-amber-200' : 'bg-zinc-900 border-zinc-700 text-zinc-400');
-      trackCells += `
-        <div class="rounded border px-1 py-1 text-center ${boxCls}">
-          <div class="text-[9px] font-extrabold">T${trk.id}</div>
-          <div class="text-[8px]">${code}</div>
-        </div>
-      `;
-    });
-    panel.innerHTML = `
-      <div class="flex items-center justify-between text-[10px] border-b border-blue-500/40 pb-1">
-        <span class="font-extrabold text-cyan-300">ASSIGN S${slotNum} → SELECT TRACK ON RIGHT</span>
-        <span class="text-zinc-400">T1–T7</span>
-      </div>
-      <div class="my-auto flex flex-col gap-2">
-        <div class="text-[11px] font-bold text-white truncate">"${escHtml(slot.name)}" (${formatDuration(slot.duration)})</div>
-        <div class="grid grid-cols-7 gap-1">${trackCells}</div>
-        <div class="text-[9px] text-zinc-400">Green = already assigned · Amber = replaces existing track sample.</div>
-      </div>
-      <div class="text-[9px] px-2 py-1 rounded border ${fbClass} truncate">${escHtml(ui.feedbackText)}</div>
-    `;
+        ? 'rounded border px-1 py-1 text-center bg-emerald-950/70 border-emerald-400 text-emerald-200'
+        : (hasOther
+          ? 'rounded border px-1 py-1 text-center bg-amber-950/50 border-amber-400/60 text-amber-200'
+          : 'rounded border px-1 py-1 text-center bg-zinc-900 border-zinc-700 text-zinc-400');
+      setClass(panelRefs.trackBoxes[t].box, boxCls);
+      setText(panelRefs.trackBoxes[t].code, code);
+    }
+    setClass(panelRefs.feedback, fbClass);
+    setText(panelRefs.feedback, ui.feedbackText);
     return;
   }
 
   // Acquire prompt OR Idle Slot Detail (Empty vs Loaded + Waveform)
   const isLoaded = Boolean(slot && slot.loaded && slot.buffer);
   const isPreviewing = ui.previewSlot === slotIdx;
-  const routingHint = activeTrk.assignedSlot === null
-    ? `AUTO-ASSIGN: T${activeTrk.id} IS EMPTY → NEW SAMPLE ASSIGNS TO T${activeTrk.id}`
-    : `HYBRID ROUTING: T${activeTrk.id} KEEPS S${formatSlotNumber(activeTrk.assignedSlot)} (USE ASSIGN TO ROUTE)`;
 
   if (isLoaded) {
+    if (activePanelKey !== 'sampler:loaded') mountSamplerLoadedView(panel);
     const assignedTracks = getTracksForSlot(state.tracks, slotIdx);
     const trackText = assignedTracks.length > 0
       ? assignedTracks.map(t => `T${t + 1}`).join(', ')
@@ -327,34 +611,23 @@ function renderLeftSamplerContext(panel) {
     const srKhz = slot.sampleRate ? `${(slot.sampleRate / 1000).toFixed(1)}kHz` : 'PCM';
     const chTag = slot.channels === 2 ? 'STEREO' : 'MONO';
 
-    panel.innerHTML = `
-      <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1 gap-2">
-        <span class="font-extrabold text-emerald-300 truncate">SLOT ${slotNum} // ${escHtml(slot.name)}</span>
-        <span class="text-[9px] px-1.5 py-0.5 rounded ${isPreviewing ? 'bg-emerald-500 text-black font-extrabold' : 'bg-zinc-800 text-amber-300 font-bold'} shrink-0">
-          ${isPreviewing ? '▶ PREVIEWING' : `${formatDuration(slot.duration)} · ${srcTag}`}
-        </span>
-      </div>
-      <div class="flex flex-col gap-1.5 my-1">
-        <canvas id="leftSampleWaveform" width="320" height="54"></canvas>
-        <div class="grid grid-cols-3 gap-1.5 text-[9px]">
-          <div class="bg-black/50 border border-zinc-800 rounded px-1.5 py-1">
-            <div class="text-zinc-500">ASSIGNED</div>
-            <div class="font-bold text-amber-300 truncate">${trackText}</div>
-          </div>
-          <div class="bg-black/50 border border-zinc-800 rounded px-1.5 py-1">
-            <div class="text-zinc-500">FORMAT</div>
-            <div class="font-bold text-cyan-300 truncate">${srKhz} · ${chTag}</div>
-          </div>
-          <div class="bg-black/50 border border-zinc-800 rounded px-1.5 py-1">
-            <div class="text-zinc-500">BANK FILL</div>
-            <div class="font-bold text-emerald-300">${loadedStr}/19</div>
-          </div>
-        </div>
-      </div>
-      <div class="text-[9px] px-2 py-1 rounded border ${fbClass} truncate">${escHtml(ui.feedbackText)}</div>
-    `;
-    drawSampleWaveform(slot.buffer, slot.color || '#67e8f9', isPreviewing);
+    setText(panelRefs.title, `SLOT ${slotNum} // ${slot.name}`);
+    setText(panelRefs.badge, isPreviewing ? '▶ PREVIEWING' : `${formatDuration(slot.duration)} · ${srcTag}`);
+    setClass(
+      panelRefs.badge,
+      `text-[9px] px-1.5 py-0.5 rounded ${isPreviewing ? 'bg-emerald-500 text-black font-extrabold' : 'bg-zinc-800 text-amber-300 font-bold'} shrink-0`
+    );
+    setText(panelRefs.assigned, trackText);
+    setText(panelRefs.format, `${srKhz} · ${chTag}`);
+    setText(panelRefs.bankFill, `${loadedStr}/19`);
+    setClass(panelRefs.feedback, fbClass);
+    setText(panelRefs.feedback, ui.feedbackText);
+    drawSampleWaveform(panelRefs.canvas, slot.buffer, slot.color || '#67e8f9', isPreviewing);
   } else {
+    if (activePanelKey !== 'sampler:empty') mountSamplerEmptyView(panel);
+    const routingHint = activeTrk.assignedSlot === null
+      ? `AUTO-ASSIGN: T${activeTrk.id} IS EMPTY → NEW SAMPLE ASSIGNS TO T${activeTrk.id}`
+      : `HYBRID ROUTING: T${activeTrk.id} KEEPS S${formatSlotNumber(activeTrk.assignedSlot)} (USE ASSIGN TO ROUTE)`;
     const acquireTitle = ui.overlayMode === 'acquire'
       ? `SLOT ${slotNum} // READY FOR RECORD OR IMPORT`
       : `SLOT ${slotNum} // EMPTY (${loadedStr}/19)`;
@@ -362,25 +635,86 @@ function renderLeftSamplerContext(panel) {
       ? 'TAP ● RECORD MIC OR ↑ IMPORT FILE ON RIGHT CONTROL SURFACE'
       : 'TAP SLOT OR + REC / IMPORT ON RIGHT TO ACQUIRE USER AUDIO';
 
-    panel.innerHTML = `
-      <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1 gap-2">
-        <span class="font-extrabold text-amber-300 truncate">${acquireTitle}</span>
-        <span class="text-[9px] text-zinc-400 shrink-0">BANK ${loadedStr}/19</span>
-      </div>
-      <div class="flex flex-col gap-1.5 my-1">
-        <canvas id="leftSampleWaveform" width="320" height="54"></canvas>
-        <div class="bg-black/55 border ${ui.overlayMode === 'acquire' ? 'border-amber-400/60' : 'border-zinc-800'} rounded px-2 py-1.5 flex flex-col gap-0.5">
-          <div class="text-[10px] font-bold text-white truncate">${acquireBanner}</div>
-          <div class="text-[9px] text-cyan-300 truncate">${routingHint}</div>
-        </div>
-      </div>
-      <div class="text-[9px] px-2 py-1 rounded border ${fbClass} truncate">${escHtml(ui.feedbackText)}</div>
-    `;
-    drawSampleWaveform(null);
+    setText(panelRefs.title, acquireTitle);
+    setText(panelRefs.bank, `BANK ${loadedStr}/19`);
+    setClass(
+      panelRefs.bannerBox,
+      `bg-black/55 border ${ui.overlayMode === 'acquire' ? 'border-amber-400/60' : 'border-zinc-800'} rounded px-2 py-1.5 flex flex-col gap-0.5`
+    );
+    setText(panelRefs.bannerText, acquireBanner);
+    setText(panelRefs.routingHint, routingHint);
+    setClass(panelRefs.feedback, fbClass);
+    setText(panelRefs.feedback, ui.feedbackText);
+    drawSampleWaveform(panelRefs.canvas, null);
   }
 }
 
+function mountChordMatiKView(panel) {
+  resetPanelMount(panel, 'chordmatik');
+  let modPillsHtml = '';
+  for (let i = 0; i < MODIFIER_IDS.length; i++) {
+    const mod = MODIFIER_IDS[i];
+    modPillsHtml += `
+      <div data-ref="modBox-${i}" class="rounded border px-1.5 py-1 text-center">
+        <div class="text-[9px] font-bold">${mod}</div>
+        <div data-ref="modTag-${i}" class="text-[8px]">OFF</div>
+      </div>
+    `;
+  }
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1">
+      <span class="font-extrabold text-cyan-300">CHORDMATIK // ENGINE READOUT</span>
+      <span data-ref="subOct" class="text-amber-300 font-bold"></span>
+    </div>
+
+    <div class="grid grid-cols-3 gap-1.5 my-1">
+      <div class="bg-black/55 border border-zinc-800 rounded px-2 py-1.5">
+        <div class="text-[8px] text-zinc-500">KEY / SCALE</div>
+        <div data-ref="keyScale" class="text-xs font-extrabold text-white truncate"></div>
+      </div>
+      <div class="bg-black/55 border border-zinc-800 rounded px-2 py-1.5">
+        <div class="text-[8px] text-zinc-500">LAST VOICING</div>
+        <div data-ref="lastVoicing" class="text-xs font-extrabold text-amber-300 truncate"></div>
+      </div>
+      <div class="bg-black/55 border border-zinc-800 rounded px-2 py-1.5">
+        <div data-ref="rateLabel" class="text-[8px] text-zinc-500">STRUM RATE</div>
+        <div data-ref="rateValue" class="text-xs font-extrabold text-orange-300"></div>
+      </div>
+    </div>
+
+    <div class="flex flex-col gap-1">
+      <div class="flex items-center justify-between text-[8px] text-zinc-400">
+        <span>ACTIVE MODIFIERS</span>
+        <span data-ref="trackSummary"></span>
+      </div>
+      <div class="grid grid-cols-4 gap-1.5">${modPillsHtml}</div>
+    </div>
+
+    <div data-ref="engineLine" class="text-[9px] px-2 py-1.5 rounded border truncate"></div>
+  `;
+  const modPills = [];
+  for (let i = 0; i < MODIFIER_IDS.length; i++) {
+    modPills.push({
+      id: MODIFIER_IDS[i],
+      box: panel.querySelector(`[data-ref="modBox-${i}"]`),
+      tag: panel.querySelector(`[data-ref="modTag-${i}"]`)
+    });
+  }
+  panelRefs = {
+    subOct: panel.querySelector('[data-ref="subOct"]'),
+    keyScale: panel.querySelector('[data-ref="keyScale"]'),
+    lastVoicing: panel.querySelector('[data-ref="lastVoicing"]'),
+    rateLabel: panel.querySelector('[data-ref="rateLabel"]'),
+    rateValue: panel.querySelector('[data-ref="rateValue"]'),
+    trackSummary: panel.querySelector('[data-ref="trackSummary"]'),
+    modPills,
+    engineLine: panel.querySelector('[data-ref="engineLine"]')
+  };
+}
+
 function renderLeftChordMatiKContext(panel) {
+  if (activePanelKey !== 'chordmatik') mountChordMatiKView(panel);
+
   const cm = state.chordmatik;
   const trk = state.tracks[state.activeTrack];
   const slot = trk && trk.assignedSlot !== null ? state.soundbank[trk.assignedSlot] : null;
@@ -389,20 +723,25 @@ function renderLeftChordMatiKContext(panel) {
   const rootName = ROOT_NOTES[normalizeRootIndex(cm.rootIndex)].name;
   const isMono = trk && trk.voiceMode === 'MONO';
 
-  let modPills = '';
-  for (const mod of MODIFIER_IDS) {
-    const active = Boolean(cm.modifiers[mod]);
-    const monoOverride = mod === 'STRUM' && isMono;
+  setText(panelRefs.subOct, `${cm.subMode} · OCT ${cm.octave}`);
+  setText(panelRefs.keyScale, `${rootName} ${scale.shortLabel}`);
+  setText(panelRefs.lastVoicing, cm.lastVoicingName);
+  setText(panelRefs.rateLabel, isMono ? 'MONO ARP' : 'STRUM RATE');
+  setText(panelRefs.rateValue, isMono ? 'UP 1/8' : `${cm.strumMs}ms`);
+  setClass(panelRefs.rateValue, `text-xs font-extrabold ${isMono ? 'text-cyan-300' : 'text-orange-300'}`);
+  setText(panelRefs.trackSummary, `TRACK T${trk.id}: ${trk.playbackMode === 'GATE' ? 'GATE' : '1-SHOT'} / ${trk.voiceMode}`);
+
+  for (let i = 0; i < panelRefs.modPills.length; i++) {
+    const pill = panelRefs.modPills[i];
+    const active = Boolean(cm.modifiers[pill.id]);
+    const monoOverride = pill.id === 'STRUM' && isMono;
     const cls = monoOverride
-      ? 'bg-cyan-950/60 border-cyan-500/50 text-cyan-300'
-      : (active ? 'bg-amber-400/20 border-amber-300 text-amber-200 font-extrabold' : 'bg-zinc-900/80 border-zinc-800 text-zinc-500');
-    const tag = monoOverride ? 'ARP' : (active ? 'ON' : 'OFF');
-    modPills += `
-      <div class="rounded border px-1.5 py-1 text-center ${cls}">
-        <div class="text-[9px] font-bold">${mod}</div>
-        <div class="text-[8px]">${tag}</div>
-      </div>
-    `;
+      ? 'rounded border px-1.5 py-1 text-center bg-cyan-950/60 border-cyan-500/50 text-cyan-300'
+      : (active
+        ? 'rounded border px-1.5 py-1 text-center bg-amber-400/20 border-amber-300 text-amber-200 font-extrabold'
+        : 'rounded border px-1.5 py-1 text-center bg-zinc-900/80 border-zinc-800 text-zinc-500');
+    setClass(pill.box, cls);
+    setText(pill.tag, monoOverride ? 'ARP' : (active ? 'ON' : 'OFF'));
   }
 
   let engineLine = '';
@@ -422,37 +761,103 @@ function renderLeftChordMatiKContext(panel) {
     engineCls = 'border-emerald-500/50 bg-emerald-950/45 text-emerald-300 font-bold';
   }
 
+  setClass(panelRefs.engineLine, `text-[9px] px-2 py-1.5 rounded border ${engineCls} truncate`);
+  setText(panelRefs.engineLine, engineLine);
+}
+
+function mountSeqCopyView(panel) {
+  resetPanelMount(panel, 'seq:copy');
   panel.innerHTML = `
-    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1">
-      <span class="font-extrabold text-cyan-300">CHORDMATIK // ENGINE READOUT</span>
-      <span class="text-amber-300 font-bold">${cm.subMode} · OCT ${cm.octave}</span>
+    <div class="flex items-center justify-between text-[10px] border-b border-blue-500/50 pb-1">
+      <span class="font-extrabold text-cyan-300">COPY ENTIRE SCENE // ALL 7 TRACKS</span>
+      <span data-ref="headerPair" class="text-amber-300 font-bold"></span>
     </div>
 
-    <div class="grid grid-cols-3 gap-1.5 my-1">
-      <div class="bg-black/55 border border-zinc-800 rounded px-2 py-1.5">
-        <div class="text-[8px] text-zinc-500">KEY / SCALE</div>
-        <div class="text-xs font-extrabold text-white truncate">${rootName} ${scale.shortLabel}</div>
+    <div class="grid grid-cols-2 gap-2 my-1">
+      <div class="bg-black/55 border border-zinc-800 rounded p-1.5">
+        <div data-ref="srcLabel" class="text-[8px] text-amber-300 font-bold"></div>
+        <div data-ref="srcStats" class="text-[9px] text-zinc-300 mt-0.5"></div>
       </div>
-      <div class="bg-black/55 border border-zinc-800 rounded px-2 py-1.5">
-        <div class="text-[8px] text-zinc-500">LAST VOICING</div>
-        <div class="text-xs font-extrabold text-amber-300 truncate">${escHtml(cm.lastVoicingName)}</div>
-      </div>
-      <div class="bg-black/55 border border-zinc-800 rounded px-2 py-1.5">
-        <div class="text-[8px] text-zinc-500">${isMono ? 'MONO ARP' : 'STRUM RATE'}</div>
-        <div class="text-xs font-extrabold ${isMono ? 'text-cyan-300' : 'text-orange-300'}">${isMono ? 'UP 1/8' : `${cm.strumMs}ms`}</div>
+      <div data-ref="destBox" class="bg-black/55 border border-zinc-800 rounded p-1.5">
+        <div data-ref="destLabel" class="text-[8px] text-cyan-300 font-bold"></div>
+        <div data-ref="destStats" class="text-[9px] text-zinc-300 mt-0.5"></div>
       </div>
     </div>
 
-    <div class="flex flex-col gap-1">
-      <div class="flex items-center justify-between text-[8px] text-zinc-400">
-        <span>ACTIVE MODIFIERS</span>
-        <span>TRACK T${trk.id}: ${trk.playbackMode === 'GATE' ? 'GATE' : '1-SHOT'} / ${trk.voiceMode}</span>
-      </div>
-      <div class="grid grid-cols-4 gap-1.5">${modPills}</div>
+    <div class="flex flex-col gap-0.5 bg-black/45 border border-zinc-800 rounded p-1.5">
+      <div data-ref="previewHeader" class="text-[8px] text-zinc-400 mb-0.5"></div>
+      <div data-ref="destGridHost" class="flex flex-col gap-0.5"></div>
     </div>
 
-    <div class="text-[9px] px-2 py-1.5 rounded border ${engineCls} truncate">${escHtml(engineLine)}</div>
+    <div data-ref="banner" class="text-[9px] px-2 py-1 rounded border font-extrabold truncate"></div>
   `;
+  const gridHost = panel.querySelector('[data-ref="destGridHost"]');
+  const gridRefs = createSceneOverviewGridDom(gridHost);
+  panelRefs = {
+    headerPair: panel.querySelector('[data-ref="headerPair"]'),
+    srcLabel: panel.querySelector('[data-ref="srcLabel"]'),
+    srcStats: panel.querySelector('[data-ref="srcStats"]'),
+    destBox: panel.querySelector('[data-ref="destBox"]'),
+    destLabel: panel.querySelector('[data-ref="destLabel"]'),
+    destStats: panel.querySelector('[data-ref="destStats"]'),
+    previewHeader: panel.querySelector('[data-ref="previewHeader"]'),
+    gridRefs,
+    banner: panel.querySelector('[data-ref="banner"]')
+  };
+}
+
+function mountSeqOverviewView(panel) {
+  resetPanelMount(panel, 'seq:overview');
+  let eventRowsHtml = '';
+  for (let i = 0; i < 3; i++) {
+    eventRowsHtml += `
+      <div data-ref="evRow-${i}" class="hidden flex items-center justify-between gap-1 text-[9px] px-1.5 py-0.5 rounded bg-black/45 border border-zinc-800 text-zinc-300">
+        <span class="truncate"><span data-ref="evPrefix-${i}"></span><strong data-ref="evNotes-${i}" class="text-cyan-300"></strong></span>
+        <span data-ref="evTiming-${i}" class="shrink-0 text-[8px] text-amber-300 tabular-nums"></span>
+      </div>
+    `;
+  }
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[9px] border-b border-zinc-800 pb-1 gap-1">
+      <span data-ref="title" class="font-extrabold text-amber-300 truncate"></span>
+      <span data-ref="quantize" class="text-zinc-400 shrink-0"></span>
+    </div>
+
+    <div data-ref="gridHost" class="flex flex-col gap-0.5 bg-black/45 border border-zinc-800 rounded p-1.5"></div>
+
+    <div class="flex flex-col gap-1 min-h-0">
+      <div class="flex items-center justify-between text-[9px]">
+        <span data-ref="stepTitle" class="font-extrabold text-zinc-200"></span>
+        <span data-ref="autoTag" class="text-[8px] text-emerald-400"></span>
+      </div>
+      <div class="flex flex-col gap-0.5">
+        <div data-ref="emptyRow" class="text-[9px] text-zinc-500 py-1"></div>
+        ${eventRowsHtml}
+        <div data-ref="moreRow" class="hidden text-[8px] text-zinc-400 text-right"></div>
+      </div>
+    </div>
+  `;
+  const gridHost = panel.querySelector('[data-ref="gridHost"]');
+  const gridRefs = createSceneOverviewGridDom(gridHost);
+  const eventRows = [];
+  for (let i = 0; i < 3; i++) {
+    eventRows.push({
+      row: panel.querySelector(`[data-ref="evRow-${i}"]`),
+      prefix: panel.querySelector(`[data-ref="evPrefix-${i}"]`),
+      notes: panel.querySelector(`[data-ref="evNotes-${i}"]`),
+      timing: panel.querySelector(`[data-ref="evTiming-${i}"]`)
+    });
+  }
+  panelRefs = {
+    title: panel.querySelector('[data-ref="title"]'),
+    quantize: panel.querySelector('[data-ref="quantize"]'),
+    gridRefs,
+    stepTitle: panel.querySelector('[data-ref="stepTitle"]'),
+    autoTag: panel.querySelector('[data-ref="autoTag"]'),
+    emptyRow: panel.querySelector('[data-ref="emptyRow"]'),
+    eventRows,
+    moreRow: panel.querySelector('[data-ref="moreRow"]')
+  };
 }
 
 function renderLeftSequencerContext(panel) {
@@ -462,6 +867,8 @@ function renderLeftSequencerContext(panel) {
 
   // Contextual State A: Copy Entire Scene preview + Overwrite Warning on LEFT display
   if (ui.copyOverlayOpen) {
+    if (activePanelKey !== 'seq:copy') mountSeqCopyView(panel);
+
     const dest = ((ui.copyDestScene % 64) + 64) % 64;
     const destStr = String(dest + 1).padStart(2, '0');
     const srcInfo = summarizeScene(curScn);
@@ -479,34 +886,23 @@ function renderLeftSequencerContext(panel) {
       bannerMsg = `⚠ OVERWRITE WARNING: SCN ${destStr} HAS ${destInfo.totalEvents} EVENTS / ${destInfo.autoSteps} AUTO`;
     }
 
-    panel.innerHTML = `
-      <div class="flex items-center justify-between text-[10px] border-b border-blue-500/50 pb-1">
-        <span class="font-extrabold text-cyan-300">COPY ENTIRE SCENE // ALL 7 TRACKS</span>
-        <span class="text-amber-300 font-bold">SCN ${curStr} → SCN ${destStr}</span>
-      </div>
-
-      <div class="grid grid-cols-2 gap-2 my-1">
-        <div class="bg-black/55 border border-zinc-800 rounded p-1.5">
-          <div class="text-[8px] text-amber-300 font-bold">SOURCE: SCN ${curStr}</div>
-          <div class="text-[9px] text-zinc-300 mt-0.5">${srcInfo.activeTracks}/7 TRKS · ${srcInfo.totalEvents} EV · ${srcInfo.autoSteps} AUTO</div>
-        </div>
-        <div class="bg-black/55 border ${!sameScene && !destEmpty ? 'border-red-500/60' : 'border-zinc-800'} rounded p-1.5">
-          <div class="text-[8px] ${!sameScene && !destEmpty ? 'text-red-400' : 'text-cyan-300'} font-bold">DEST: SCN ${destStr}</div>
-          <div class="text-[9px] text-zinc-300 mt-0.5">${destEmpty ? 'EMPTY SCENE' : `${destInfo.activeTracks}/7 TRKS · ${destInfo.totalEvents} EV · ${destInfo.autoSteps} AUTO`}</div>
-        </div>
-      </div>
-
-      <div class="flex flex-col gap-0.5 bg-black/45 border border-zinc-800 rounded p-1.5">
-        <div class="text-[8px] text-zinc-400 mb-0.5">DESTINATION SCN ${destStr} PREVIEW (7 TRACKS × 16 STEPS)</div>
-        ${buildSceneOverviewHtml(dest, { compact: true, showPlayhead: false })}
-      </div>
-
-      <div class="text-[9px] px-2 py-1 rounded border font-extrabold ${bannerCls} truncate">${bannerMsg}</div>
-    `;
+    setText(panelRefs.headerPair, `SCN ${curStr} → SCN ${destStr}`);
+    setText(panelRefs.srcLabel, `SOURCE: SCN ${curStr}`);
+    setText(panelRefs.srcStats, `${srcInfo.activeTracks}/7 TRKS · ${srcInfo.totalEvents} EV · ${srcInfo.autoSteps} AUTO`);
+    setClass(panelRefs.destBox, `bg-black/55 border ${!sameScene && !destEmpty ? 'border-red-500/60' : 'border-zinc-800'} rounded p-1.5`);
+    setClass(panelRefs.destLabel, `text-[8px] ${!sameScene && !destEmpty ? 'text-red-400' : 'text-cyan-300'} font-bold`);
+    setText(panelRefs.destLabel, `DEST: SCN ${destStr}`);
+    setText(panelRefs.destStats, destEmpty ? 'EMPTY SCENE' : `${destInfo.activeTracks}/7 TRKS · ${destInfo.totalEvents} EV · ${destInfo.autoSteps} AUTO`);
+    setText(panelRefs.previewHeader, `DESTINATION SCN ${destStr} PREVIEW (7 TRACKS × 16 STEPS)`);
+    syncSceneOverviewGrid(panelRefs.gridRefs, dest, { compact: true, showPlayhead: false });
+    setClass(panelRefs.banner, `text-[9px] px-2 py-1 rounded border font-extrabold ${bannerCls} truncate`);
+    setText(panelRefs.banner, bannerMsg);
     return;
   }
 
   // Contextual State B: Scene Overview (Active or Prospective Queued Scene) + Selected Step / Note Detail
+  if (activePanelKey !== 'seq:overview') mountSeqOverviewView(panel);
+
   const overviewSceneIdx = state.queuedScene !== null ? state.queuedScene : curScn;
   const overviewStr = String(overviewSceneIdx + 1).padStart(2, '0');
   const overviewInfo = summarizeScene(overviewSceneIdx);
@@ -514,121 +910,174 @@ function renderLeftSequencerContext(panel) {
     ? `QUEUED NEXT BAR → SCN ${overviewStr} (${overviewInfo.activeTracks}/7 TRKS)`
     : `SCENE ${curStr} OVERVIEW (${overviewInfo.activeTracks}/7 TRKS · ${overviewInfo.totalEvents} EV)`;
 
+  setClass(panelRefs.title, `font-extrabold ${state.queuedScene !== null ? 'text-cyan-300' : 'text-amber-300'} truncate`);
+  setText(panelRefs.title, overviewTitle);
+  setText(panelRefs.quantize, state.quantizeEnabled ? 'Q:ON' : 'Q:OFF');
+
+  const showPlayhead = state.queuedScene === null;
+  syncSceneOverviewGrid(panelRefs.gridRefs, overviewSceneIdx, { compact: false, showPlayhead });
+  lastOverviewPlayhead = (showPlayhead && state.isPlaying) ? state.currentStep : -1;
+
   const stepIdx = ui.selectedStep;
   const stepObj = migrateStep(state.scenes[curScn][state.activeTrack][stepIdx], stepIdx);
   const stepNum = String(stepIdx + 1).padStart(2, '0');
 
-  let eventsHtml = '';
+  setClass(panelRefs.stepTitle, `font-extrabold ${ui.detailOpen ? 'text-amber-300' : 'text-zinc-200'}`);
+  setText(panelRefs.stepTitle, `STEP ${stepNum} · TRK ${state.activeTrack + 1} (${stepObj.events.length} EV)${ui.detailOpen ? ' [DETAIL]' : ''}`);
+  setText(
+    panelRefs.autoTag,
+    (stepObj.autoX !== null || stepObj.autoY !== null)
+      ? `XY(${stepObj.autoX?.toFixed(1) ?? '0'},${stepObj.autoY?.toFixed(1) ?? '0'})`
+      : 'NO AUTO'
+  );
+
   if (stepObj.events.length === 0) {
-    eventsHtml = `<div class="text-[9px] text-zinc-500 py-1">STEP ${stepNum} EMPTY · TAP STEP OR + ADD EVENT ON RIGHT</div>`;
+    setText(panelRefs.emptyRow, `STEP ${stepNum} EMPTY · TAP STEP OR + ADD EVENT ON RIGHT`);
+    setHidden(panelRefs.emptyRow, false);
+    for (let i = 0; i < 3; i++) {
+      setHidden(panelRefs.eventRows[i].row, true);
+    }
+    setHidden(panelRefs.moreRow, true);
   } else {
-    const visibleEvents = stepObj.events.slice(0, 3);
-    eventsHtml = visibleEvents.map((ev, idx) => {
-      const isFocused = ui.detailOpen && (ui.selectedEventId === ev.id || (!ui.selectedEventId && idx === 0));
-      const notesStr = ev.midiNotes.map(formatMidiNote).join('+');
-      const offPct = Math.round(getSubStepOffset(ev.onsetStep) * 100);
-      const durStr = ev.durationSteps.toFixed(2);
-      return `
-        <div class="flex items-center justify-between gap-1 text-[9px] px-1.5 py-0.5 rounded ${
-          isFocused
-            ? 'bg-amber-400/20 border border-amber-300/80 text-white font-bold'
-            : 'bg-black/45 border border-zinc-800 text-zinc-300'
-        }">
-          <span class="truncate">${isFocused ? '▶ ' : ''}#${idx + 1} <strong class="text-cyan-300">${notesStr}</strong></span>
-          <span class="shrink-0 text-[8px] text-amber-300 tabular-nums">+${offPct}% · ${durStr}st</span>
-        </div>
-      `;
-    }).join('');
+    setHidden(panelRefs.emptyRow, true);
+    const visibleCount = Math.min(3, stepObj.events.length);
+    for (let i = 0; i < 3; i++) {
+      const slotRow = panelRefs.eventRows[i];
+      if (i < visibleCount) {
+        const ev = stepObj.events[i];
+        const isFocused = ui.detailOpen && (ui.selectedEventId === ev.id || (!ui.selectedEventId && i === 0));
+        const notesStr = ev.midiNotes.map(formatMidiNote).join('+');
+        const offPct = Math.round(getSubStepOffset(ev.onsetStep) * 100);
+        const durStr = ev.durationSteps.toFixed(2);
+        const rowCls = isFocused
+          ? 'flex items-center justify-between gap-1 text-[9px] px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/80 text-white font-bold'
+          : 'flex items-center justify-between gap-1 text-[9px] px-1.5 py-0.5 rounded bg-black/45 border border-zinc-800 text-zinc-300';
+        setClass(slotRow.row, rowCls);
+        setText(slotRow.prefix, `${isFocused ? '▶ ' : ''}#${i + 1} `);
+        setText(slotRow.notes, notesStr);
+        setText(slotRow.timing, `+${offPct}% · ${durStr}st`);
+      } else {
+        setHidden(slotRow.row, true);
+      }
+    }
     if (stepObj.events.length > 3) {
-      eventsHtml += `<div class="text-[8px] text-zinc-400 text-right">+${stepObj.events.length - 3} MORE EVENT(S) ON STEP ${stepNum}</div>`;
+      setText(panelRefs.moreRow, `+${stepObj.events.length - 3} MORE EVENT(S) ON STEP ${stepNum}`);
+      setHidden(panelRefs.moreRow, false);
+    } else {
+      setHidden(panelRefs.moreRow, true);
     }
   }
-
-  const autoTag = (stepObj.autoX !== null || stepObj.autoY !== null)
-    ? `XY(${stepObj.autoX?.toFixed(1) ?? '0'},${stepObj.autoY?.toFixed(1) ?? '0'})`
-    : 'NO AUTO';
-
-  panel.innerHTML = `
-    <div class="flex items-center justify-between text-[9px] border-b border-zinc-800 pb-1 gap-1">
-      <span class="font-extrabold ${state.queuedScene !== null ? 'text-cyan-300' : 'text-amber-300'} truncate">${overviewTitle}</span>
-      <span class="text-zinc-400 shrink-0">${state.quantizeEnabled ? 'Q:ON' : 'Q:OFF'}</span>
-    </div>
-
-    <div class="flex flex-col gap-0.5 bg-black/45 border border-zinc-800 rounded p-1.5">
-      ${buildSceneOverviewHtml(overviewSceneIdx, { compact: false, showPlayhead: state.queuedScene === null })}
-    </div>
-
-    <div class="flex flex-col gap-1 min-h-0">
-      <div class="flex items-center justify-between text-[9px]">
-        <span class="font-extrabold ${ui.detailOpen ? 'text-amber-300' : 'text-zinc-200'}">
-          STEP ${stepNum} · TRK ${state.activeTrack + 1} (${stepObj.events.length} EV)${ui.detailOpen ? ' [DETAIL]' : ''}
-        </span>
-        <span class="text-[8px] text-emerald-400">${autoTag}</span>
-      </div>
-      <div class="flex flex-col gap-0.5">${eventsHtml}</div>
-    </div>
-  `;
 }
 
-function renderLeftMutateContext(panel) {
-  const j = state.joystick;
-  const autoCount = countTrackAutoSteps(state.currentScene, state.activeTrack);
-  const steps = state.scenes[state.currentScene][state.activeTrack];
-  const xStr = (j.x >= 0 ? '+' : '') + j.x.toFixed(2);
-  const yStr = (j.y >= 0 ? '+' : '') + j.y.toFixed(2);
-
-  let autoCells = '';
-  for (let i = 0; i < STEP_COUNT; i++) {
-    const hasAuto = steps[i].autoX !== null || steps[i].autoY !== null;
-    const isPlayhead = state.isPlaying && state.currentStep === i;
-    autoCells += `<span class="h-2.5 rounded-[2px] ${hasAuto ? 'bg-emerald-400' : 'bg-zinc-800'} ${isPlayhead ? 'ring-1 ring-cyan-300' : ''}"></span>`;
-  }
-
-  const maxRadarPx = 36;
-  const dotX = (j.x * maxRadarPx).toFixed(1);
-  const dotY = (-j.y * maxRadarPx).toFixed(1);
-
+function mountMutateView(panel) {
+  resetPanelMount(panel, 'mutate');
   panel.innerHTML = `
     <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1">
       <span class="font-extrabold text-amber-300">MUTATOR // LIVE X/Y MONITOR</span>
-      <span class="text-cyan-300 font-bold">${j.springReturn ? 'SPRING RETURN' : 'HOLD POSITION'}</span>
+      <span data-ref="modeBadge" class="text-cyan-300 font-bold"></span>
     </div>
 
     <div class="flex items-center gap-3 my-auto">
       <div class="xy-radar-screen">
         <div class="absolute inset-x-1 top-1/2 h-[1px] bg-cyan-400/25"></div>
         <div class="absolute inset-y-1 left-1/2 w-[1px] bg-cyan-400/25"></div>
-        <div id="leftXyRadarDot" class="xy-radar-dot" style="transform: translate(${dotX}px, ${dotY}px);"></div>
+        <div id="leftXyRadarDot" data-ref="radarDot" class="xy-radar-dot"></div>
       </div>
 
       <div class="flex-1 min-w-0 flex flex-col gap-1.5 text-[10px]">
         <div class="bg-black/55 border border-zinc-800 rounded px-2 py-1">
           <div class="text-[8px] text-zinc-500">COORDINATES</div>
-          <div id="leftXyReadout" class="font-extrabold text-white tabular-nums">X:${xStr} Y:${yStr}</div>
+          <div id="leftXyReadout" data-ref="xyReadout" class="font-extrabold text-white tabular-nums"></div>
         </div>
         <div class="bg-black/55 border border-cyan-500/30 rounded px-2 py-1">
           <div class="text-[8px] text-cyan-400">X-AXIS TARGET</div>
-          <div class="font-bold text-white truncate">${escHtml(j.xTarget)}</div>
+          <div data-ref="xTarget" class="font-bold text-white truncate"></div>
         </div>
         <div class="bg-black/55 border border-amber-500/30 rounded px-2 py-1">
           <div class="text-[8px] text-amber-300">Y-AXIS TARGET</div>
-          <div class="font-bold text-white truncate">${escHtml(j.yTarget)}</div>
+          <div data-ref="yTarget" class="font-bold text-white truncate"></div>
         </div>
       </div>
     </div>
 
     <div class="flex flex-col gap-1">
       <div class="flex items-center justify-between text-[8px] text-zinc-400">
-        <span>TRK ${state.activeTrack + 1} · SCN ${String(state.currentScene + 1).padStart(2, '0')} AUTOMATION</span>
-        <span class="text-emerald-400 font-bold">${autoCount}/16 STEPS</span>
+        <span data-ref="autoHeader"></span>
+        <span data-ref="autoCount" class="text-emerald-400 font-bold"></span>
       </div>
-      <div class="grid gap-0.5" style="grid-template-columns: repeat(16, minmax(0, 1fr));">${autoCells}</div>
+      <div data-ref="autoBar" class="grid gap-0.5" style="grid-template-columns: repeat(16, minmax(0, 1fr));"></div>
     </div>
   `;
+  const autoBar = panel.querySelector('[data-ref="autoBar"]');
+  autoBar.classList.add('mutate-auto-bar');
+  autoBar.dataset.playheadStep = '-1';
+  const autoCells = [];
+  for (let i = 0; i < STEP_COUNT; i++) {
+    const cell = document.createElement('span');
+    cell.dataset.step = String(i);
+    cell.className = 'mutate-auto-cell h-2.5 rounded-[2px] bg-zinc-800';
+    autoBar.appendChild(cell);
+    autoCells.push(cell);
+  }
+  panelRefs = {
+    modeBadge: panel.querySelector('[data-ref="modeBadge"]'),
+    radarDot: panel.querySelector('[data-ref="radarDot"]'),
+    xyReadout: panel.querySelector('[data-ref="xyReadout"]'),
+    xTarget: panel.querySelector('[data-ref="xTarget"]'),
+    yTarget: panel.querySelector('[data-ref="yTarget"]'),
+    autoHeader: panel.querySelector('[data-ref="autoHeader"]'),
+    autoCount: panel.querySelector('[data-ref="autoCount"]'),
+    autoBar,
+    autoCells
+  };
+}
+
+function computeMutateAutoCellClass(stepData) {
+  const hasAuto = stepData.autoX !== null || stepData.autoY !== null;
+  return hasAuto
+    ? 'mutate-auto-cell h-2.5 rounded-[2px] bg-emerald-400'
+    : 'mutate-auto-cell h-2.5 rounded-[2px] bg-zinc-800';
+}
+
+function setMutatePlayheadStep(autoBar, stepIdx) {
+  if (!autoBar) return;
+  const val = (typeof stepIdx === 'number' && stepIdx >= 0) ? String(stepIdx) : '-1';
+  if (autoBar.dataset.playheadStep !== val) {
+    autoBar.dataset.playheadStep = val;
+  }
+}
+
+function renderLeftMutateContext(panel) {
+  if (activePanelKey !== 'mutate') mountMutateView(panel);
+
+  const j = state.joystick;
+  const autoCount = countTrackAutoSteps(state.currentScene, state.activeTrack);
+  const steps = state.scenes[state.currentScene][state.activeTrack];
+  const xStr = (j.x >= 0 ? '+' : '') + j.x.toFixed(2);
+  const yStr = (j.y >= 0 ? '+' : '') + j.y.toFixed(2);
+
+  setText(panelRefs.modeBadge, j.springReturn ? 'SPRING RETURN' : 'HOLD POSITION');
+  setText(panelRefs.xyReadout, `X:${xStr} Y:${yStr}`);
+  const maxRadarPx = 36;
+  const transform = `translate(${(j.x * maxRadarPx).toFixed(1)}px, ${(-j.y * maxRadarPx).toFixed(1)}px)`;
+  if (panelRefs.radarDot && panelRefs.radarDot.style.transform !== transform) {
+    panelRefs.radarDot.style.transform = transform;
+  }
+  setText(panelRefs.xTarget, j.xTarget);
+  setText(panelRefs.yTarget, j.yTarget);
+  setText(panelRefs.autoHeader, `TRK ${state.activeTrack + 1} · SCN ${String(state.currentScene + 1).padStart(2, '0')} AUTOMATION`);
+  setText(panelRefs.autoCount, `${autoCount}/16 STEPS`);
+
+  for (let i = 0; i < STEP_COUNT; i++) {
+    setClass(panelRefs.autoCells[i], computeMutateAutoCellClass(steps[i]));
+  }
+  const curPlayhead = state.isPlaying ? state.currentStep : -1;
+  setMutatePlayheadStep(panelRefs.autoBar, curPlayhead);
+  lastMutatePlayhead = curPlayhead;
 }
 
 export function renderLeftContextPanel() {
-  const panel = document.getElementById('leftContextPanel');
+  const panel = getEl('leftContextPanel');
   if (!panel) return;
   const modeName = DECK_MODES[state.modeIndex];
 
@@ -643,6 +1092,116 @@ export function renderLeftContextPanel() {
   }
 }
 
+function updateStateBadge() {
+  const stateBadge = getEl('hudStateBadge');
+  if (!stateBadge) return;
+  if (state.samplerUI.recordStatus === 'recording') {
+    setText(stateBadge, `● MIC REC // S${formatSlotNumber(state.samplerUI.targetSlot)}`);
+    setClass(stateBadge, 'bg-red-600 text-white px-2 py-0.5 rounded font-bold tracking-wide animate-pulse');
+  } else if (state.samplerUI.recordStatus === 'requesting') {
+    setText(stateBadge, 'MIC PERMISSION...');
+    setClass(stateBadge, 'bg-amber-500 text-black px-2 py-0.5 rounded font-bold tracking-wide');
+  } else if (state.samplerUI.previewSlot !== null) {
+    setText(stateBadge, `▶ PREVIEW // S${formatSlotNumber(state.samplerUI.previewSlot)}`);
+    setClass(stateBadge, 'bg-[#2f80ed] text-white px-2 py-0.5 rounded font-bold tracking-wide');
+  } else if (state.isRecording) {
+    setText(stateBadge, `● LIVE REC // STEP ${String(state.currentStep + 1).padStart(2, '0')}`);
+    setClass(stateBadge, 'bg-red-600 text-white px-2 py-0.5 rounded font-bold tracking-wide animate-pulse');
+  } else if (state.isPlaying) {
+    setText(stateBadge, `▶ STEP ${String(state.currentStep + 1).padStart(2, '0')}/16 // ${state.bpm}`);
+    setClass(stateBadge, 'bg-emerald-600 text-white px-2 py-0.5 rounded font-bold tracking-wide');
+  } else {
+    setText(stateBadge, `READY // ${state.bpm} BPM`);
+    setClass(stateBadge, 'bg-[#d93829] text-white px-2 py-0.5 rounded font-bold tracking-wide');
+  }
+}
+
+function updateAutoStatusBadges(autoCount) {
+  setTextById('autoStepCountLabel', `AUTO STEPS: ${autoCount}/16`);
+  if (DECK_MODES[state.modeIndex] === 'MUTATE') {
+    setTextById('deckSubTag', `AUTO ${autoCount}/16`);
+  }
+
+  const hudAuto = getEl('hudAutoStatus');
+  const joyRing = getEl('joystickRing');
+
+  if (state.isPlaying && state.isRecording) {
+    setText(hudAuto, 'AUTO: REC ●');
+    setClass(hudAuto, 'px-2 py-0.5 rounded bg-red-950 border border-red-500 text-[9px] font-bold text-red-300 animate-pulse');
+    setClass(joyRing, 'p-1 rounded-full border-2 border-red-500 shadow-[0_0_12px_rgba(239,68,68,0.6)]');
+  } else if (state.isPlaying && autoCount > 0) {
+    setText(hudAuto, `AUTO: PLAY (${autoCount})`);
+    setClass(hudAuto, 'px-2 py-0.5 rounded bg-emerald-950 border border-emerald-500 text-[9px] font-bold text-emerald-300');
+    setClass(joyRing, 'p-1 rounded-full border-2 border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.5)]');
+  } else if (autoCount > 0) {
+    setText(hudAuto, `AUTO: ARMED (${autoCount})`);
+    setClass(hudAuto, 'px-2 py-0.5 rounded bg-zinc-900 border border-emerald-500/50 text-[9px] font-bold text-emerald-400');
+    setClass(joyRing, 'p-1 rounded-full border-2 border-emerald-500/60');
+  } else {
+    setText(hudAuto, 'AUTO: OFF');
+    setClass(hudAuto, 'px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[9px] font-bold text-zinc-400');
+    setClass(joyRing, 'p-1 rounded-full border-2 border-zinc-600');
+  }
+}
+
+/**
+ * Ultra-lightweight playback tick HUD update called on every visual step.
+ * Touches ONLY the step badge text node and a single container data-playhead-step
+ * attribute (zero innerHTML, zero class churn, zero scene scans, zero waveform redraws).
+ */
+export function updateVisualStepHUD({ stepIndex, sceneIndex, autoChanged = false } = {}) {
+  updateStateBadge();
+
+  const curStep = typeof stepIndex === 'number' ? stepIndex : state.currentStep;
+  const curScene = typeof sceneIndex === 'number' ? sceneIndex : state.currentScene;
+
+  if (autoChanged) {
+    const autoCount = countTrackAutoSteps(curScene, state.activeTrack);
+    updateAutoStatusBadges(autoCount);
+  }
+
+  const modeName = DECK_MODES[state.modeIndex];
+
+  if (modeName === 'SEQ' && activePanelKey === 'seq:overview' && panelRefs) {
+    if (state.queuedScene === null) {
+      const nextPlayhead = state.isPlaying ? curStep : -1;
+      setGridPlayheadStep(panelRefs.gridRefs, nextPlayhead);
+      lastOverviewPlayhead = nextPlayhead;
+
+      if (autoChanged && curStep >= 0 && curStep < STEP_COUNT) {
+        setClass(
+          panelRefs.gridRefs.cells[state.activeTrack][curStep],
+          computeOverviewCellClass(state.scenes[curScene], state.activeTrack, curStep, { compact: false })
+        );
+      }
+    }
+
+    if (autoChanged && curStep === state.sequencerUI.selectedStep) {
+      const stepObj = state.scenes[curScene][state.activeTrack][curStep];
+      setText(
+        panelRefs.autoTag,
+        (stepObj.autoX !== null || stepObj.autoY !== null)
+          ? `XY(${stepObj.autoX?.toFixed(1) ?? '0'},${stepObj.autoY?.toFixed(1) ?? '0'})`
+          : 'NO AUTO'
+      );
+    }
+    return;
+  }
+
+  if (modeName === 'MUTATE' && activePanelKey === 'mutate' && panelRefs) {
+    const nextPlayhead = state.isPlaying ? curStep : -1;
+    setMutatePlayheadStep(panelRefs.autoBar, nextPlayhead);
+    lastMutatePlayhead = nextPlayhead;
+
+    if (autoChanged && curStep >= 0 && curStep < STEP_COUNT) {
+      const steps = state.scenes[curScene][state.activeTrack];
+      setClass(panelRefs.autoCells[curStep], computeMutateAutoCellClass(steps[curStep]));
+      const autoCount = countTrackAutoSteps(curScene, state.activeTrack);
+      setText(panelRefs.autoCount, `${autoCount}/16 STEPS`);
+    }
+  }
+}
+
 /**
  * Lightweight 60fps X/Y visual update called during active joystick dragging
  * without rebuilding left-display DOM.
@@ -651,99 +1210,157 @@ export function syncLiveJoystickReadout(nx, ny) {
   const xStr = (nx >= 0 ? '+' : '') + nx.toFixed(2);
   const yStr = (ny >= 0 ? '+' : '') + ny.toFixed(2);
 
-  const hudXy = document.getElementById('hudXyReadout');
-  if (hudXy) hudXy.textContent = `${xStr} / ${yStr}`;
+  setText(getEl('hudXyReadout'), `${xStr} / ${yStr}`);
 
-  const leftXy = document.getElementById('leftXyReadout');
-  if (leftXy) leftXy.textContent = `X:${xStr} Y:${yStr}`;
-
-  const radarDot = document.getElementById('leftXyRadarDot');
-  if (radarDot) {
-    const maxRadarPx = 36;
-    radarDot.style.transform = `translate(${(nx * maxRadarPx).toFixed(1)}px, ${(-ny * maxRadarPx).toFixed(1)}px)`;
+  if (activePanelKey === 'mutate' && panelRefs) {
+    setText(panelRefs.xyReadout, `X:${xStr} Y:${yStr}`);
+    if (panelRefs.radarDot) {
+      const maxRadarPx = 36;
+      const transform = `translate(${(nx * maxRadarPx).toFixed(1)}px, ${(-ny * maxRadarPx).toFixed(1)}px)`;
+      if (panelRefs.radarDot.style.transform !== transform) {
+        panelRefs.radarDot.style.transform = transform;
+      }
+    }
   }
+}
+
+/**
+ * Lightweight live automation recording sync during PLAY + REC joystick drag.
+ * Updates only the recorded step cell and count — never rebuilds DOM.
+ */
+export function syncLiveAutoStep(stepIndex, newlyRecorded = false) {
+  const curScene = state.currentScene;
+  const curTrack = state.activeTrack;
+  if (stepIndex < 0 || stepIndex >= STEP_COUNT) return;
+
+  if (newlyRecorded) {
+    const autoCount = countTrackAutoSteps(curScene, curTrack);
+    updateAutoStatusBadges(autoCount);
+    if (activePanelKey === 'mutate' && panelRefs) {
+      setText(panelRefs.autoCount, `${autoCount}/16 STEPS`);
+    }
+  }
+
+  if (activePanelKey === 'mutate' && panelRefs) {
+    if (newlyRecorded) {
+      const stepData = state.scenes[curScene][curTrack][stepIndex];
+      setClass(panelRefs.autoCells[stepIndex], computeMutateAutoCellClass(stepData));
+    }
+  } else if (activePanelKey === 'seq:overview' && panelRefs) {
+    if (newlyRecorded && state.queuedScene === null) {
+      setClass(
+        panelRefs.gridRefs.cells[curTrack][stepIndex],
+        computeOverviewCellClass(state.scenes[curScene], curTrack, stepIndex, { compact: false })
+      );
+    }
+    if (stepIndex === state.sequencerUI.selectedStep) {
+      const stepObj = state.scenes[curScene][curTrack][stepIndex];
+      setText(
+        panelRefs.autoTag,
+        (stepObj.autoX !== null || stepObj.autoY !== null)
+          ? `XY(${stepObj.autoX?.toFixed(1) ?? '0'},${stepObj.autoY?.toFixed(1) ?? '0'})`
+          : 'NO AUTO'
+      );
+    }
+  }
+}
+
+/**
+ * Lightweight STRUM rate text sync while dragging the ChordMatiK STRUM slider.
+ */
+export function syncLiveStrumReadout(strumMs) {
+  if (activePanelKey !== 'chordmatik' || !panelRefs) return;
+  const trk = state.tracks[state.activeTrack];
+  if (trk && trk.voiceMode === 'MONO') return;
+  setText(panelRefs.rateValue, `${strumMs}ms`);
+}
+
+/**
+ * Lightweight voicing name sync on rapid ChordMatiK pad strikes.
+ */
+export function syncLiveChordVoicing(voicingName) {
+  if (activePanelKey !== 'chordmatik' || !panelRefs) return;
+  setText(panelRefs.lastVoicing, voicingName);
 }
 
 /**
  * Lightweight recording timer tick update for Left Display.
  */
 export function syncLeftRecordTimer(elapsedMs) {
-  const el = document.getElementById('leftRecordTimer');
-  if (el) {
-    el.textContent = formatRecordTimer(elapsedMs);
-  }
+  const el = (activePanelKey === 'sampler:record' && panelRefs)
+    ? panelRefs.timer
+    : getEl('leftRecordTimer');
+  setText(el, formatRecordTimer(elapsedMs));
 }
 
 export function updateAllHUD() {
   const modeName = DECK_MODES[state.modeIndex];
   const loaded = getLoadedCount();
+  cachedLoadedCount = loaded;
   const loadedStr = String(loaded).padStart(2, '0');
   const sceneStr = String(state.currentScene + 1).padStart(2, '0');
   const queuedStr = state.queuedScene !== null ? String(state.queuedScene + 1).padStart(2, '0') : null;
   const trk = state.tracks[state.activeTrack];
   const autoCount = countTrackAutoSteps(state.currentScene, state.activeTrack);
 
-  const setText = (id, text) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = text;
-  };
-
-  setText('hudModeJp', JP_MODE_TITLES[modeName]);
-  setText('hudModeLabel', MODE_DISPLAY_LABELS[modeName]);
-  setText('deckJpTag', JP_MODE_TITLES[modeName]);
+  setTextById('hudModeJp', JP_MODE_TITLES[modeName]);
+  setTextById('hudModeLabel', MODE_DISPLAY_LABELS[modeName]);
+  setTextById('deckJpTag', JP_MODE_TITLES[modeName]);
 
   if (modeName === 'SAMPLER') {
-    setText('deckSubTag', loaded === 0 ? '00/19 EMPTY' : `${loadedStr}/19 SLOTS`);
+    setTextById('deckSubTag', loaded === 0 ? '00/19 EMPTY' : `${loadedStr}/19 SLOTS`);
   } else if (modeName === 'CHORDMATIK') {
     const scale = getScale(state.chordmatik.scaleMode);
-    setText('deckSubTag', `${state.chordmatik.subMode} // ${ROOT_NOTES[state.chordmatik.rootIndex].name} ${scale.shortLabel}`);
+    setTextById('deckSubTag', `${state.chordmatik.subMode} // ${ROOT_NOTES[state.chordmatik.rootIndex].name} ${scale.shortLabel}`);
   } else if (modeName === 'SEQ') {
-    setText('deckSubTag', queuedStr ? `SCN ${sceneStr}→${queuedStr}` : `SCN ${sceneStr}/64`);
+    setTextById('deckSubTag', queuedStr ? `SCN ${sceneStr}→${queuedStr}` : `SCN ${sceneStr}/64`);
   } else {
-    setText('deckSubTag', `AUTO ${autoCount}/16`);
+    setTextById('deckSubTag', `AUTO ${autoCount}/16`);
   }
 
-  setText('headerSceneDisplay', `${sceneStr}/64`);
-  const queuedBadge = document.getElementById('headerSceneQueued');
+  setTextById('headerSceneDisplay', `${sceneStr}/64`);
+  const queuedBadge = getEl('headerSceneQueued');
   if (queuedBadge) {
     if (queuedStr) {
-      queuedBadge.textContent = `→${queuedStr}`;
-      queuedBadge.classList.remove('hidden');
+      setText(queuedBadge, `→${queuedStr}`);
+      setHidden(queuedBadge, false);
     } else {
-      queuedBadge.classList.add('hidden');
+      setHidden(queuedBadge, true);
     }
   }
 
   // Global Left Queued-Scene Banner (visible across all modes when next-bar switch is queued)
-  const leftQueuedBanner = document.getElementById('leftQueuedBanner');
+  const leftQueuedBanner = getEl('leftQueuedBanner');
   if (leftQueuedBanner) {
     if (queuedStr) {
       const qInfo = summarizeScene(state.queuedScene);
-      setText('leftQueuedText', `QUEUED NEXT BAR: SCN ${sceneStr} → SCN ${queuedStr}`);
-      setText('leftQueuedMeta', qInfo.totalEvents > 0 || qInfo.autoSteps > 0
+      setTextById('leftQueuedText', `QUEUED NEXT BAR: SCN ${sceneStr} → SCN ${queuedStr}`);
+      setTextById('leftQueuedMeta', qInfo.totalEvents > 0 || qInfo.autoSteps > 0
         ? `${qInfo.activeTracks}/7 TRKS · ${qInfo.totalEvents} EV`
         : 'EMPTY SCENE');
-      leftQueuedBanner.classList.remove('hidden');
+      setHidden(leftQueuedBanner, false);
     } else {
-      leftQueuedBanner.classList.add('hidden');
+      setHidden(leftQueuedBanner, true);
     }
   }
 
-  setText('hudSceneLabel', queuedStr ? `SCN ${sceneStr} → ${queuedStr}` : `SCN ${sceneStr}/64`);
-  setText('headerBpmDisplay', String(state.bpm));
-  setText('headerBankPill', `BANK ${loadedStr}/19`);
+  setTextById('hudSceneLabel', queuedStr ? `SCN ${sceneStr} → ${queuedStr}` : `SCN ${sceneStr}/64`);
+  setTextById('headerBpmDisplay', String(state.bpm));
+  setTextById('headerBankPill', `BANK ${loadedStr}/19`);
 
   // Passive Left Audio Indicator
-  const leftAudioLed = document.getElementById('leftAudioLed');
-  const leftAudioLabel = document.getElementById('leftAudioLabel');
+  const leftAudioLed = getEl('leftAudioLed');
+  const leftAudioLabel = getEl('leftAudioLabel');
   if (leftAudioLed && leftAudioLabel) {
-    leftAudioLed.className = state.audioEnabled
-      ? 'w-1.5 h-1.5 rounded-full bg-emerald-400'
-      : 'w-1.5 h-1.5 rounded-full bg-zinc-600';
-    leftAudioLabel.textContent = state.audioEnabled ? 'ON' : 'OFF';
-    leftAudioLabel.className = state.audioEnabled
-      ? 'text-[9px] font-bold text-emerald-300'
-      : 'text-[9px] font-bold text-zinc-500';
+    setClass(
+      leftAudioLed,
+      state.audioEnabled ? 'w-1.5 h-1.5 rounded-full bg-emerald-400' : 'w-1.5 h-1.5 rounded-full bg-zinc-600'
+    );
+    setText(leftAudioLabel, state.audioEnabled ? 'ON' : 'OFF');
+    setClass(
+      leftAudioLabel,
+      state.audioEnabled ? 'text-[9px] font-bold text-emerald-300' : 'text-[9px] font-bold text-zinc-500'
+    );
   }
 
   const assignedSlotObj = trk.assignedSlot !== null ? state.soundbank[trk.assignedSlot] : null;
@@ -751,137 +1368,103 @@ export function updateAllHUD() {
     ? `S${formatSlotNumber(trk.assignedSlot)} ${assignedSlotObj.name}`
     : 'EMPTY';
 
-  const hudTrackEl = document.getElementById('hudTrackLabel');
+  const hudTrackEl = getEl('hudTrackLabel');
   if (hudTrackEl) {
-    hudTrackEl.textContent = `TRK ${trk.id} [${trk.muted ? 'MUTE' : slotTag}]`;
-    hudTrackEl.className = trk.muted
-      ? 'text-[10px] font-bold text-red-400'
-      : 'text-[10px] font-bold text-emerald-300';
+    setText(hudTrackEl, `TRK ${trk.id} [${trk.muted ? 'MUTE' : slotTag}]`);
+    setClass(hudTrackEl, trk.muted ? 'text-[10px] font-bold text-red-400' : 'text-[10px] font-bold text-emerald-300');
   }
 
-  setText('routingSummaryText', `BANK[${loadedStr}/19] → TRK ${trk.id} [${slotTag}]`);
-  setText('autoStepCountLabel', `AUTO STEPS: ${autoCount}/16`);
-
-  // Automation status badge on PS1 bezel + Right Joystick ring glow
-  const hudAuto = document.getElementById('hudAutoStatus');
-  const joyRing = document.getElementById('joystickRing');
-
-  if (state.isPlaying && state.isRecording) {
-    if (hudAuto) {
-      hudAuto.textContent = 'AUTO: REC ●';
-      hudAuto.className = 'px-2 py-0.5 rounded bg-red-950 border border-red-500 text-[9px] font-bold text-red-300 animate-pulse';
-    }
-    if (joyRing) joyRing.className = 'p-1 rounded-full border-2 border-red-500 shadow-[0_0_12px_rgba(239,68,68,0.6)]';
-  } else if (state.isPlaying && autoCount > 0) {
-    if (hudAuto) {
-      hudAuto.textContent = `AUTO: PLAY (${autoCount})`;
-      hudAuto.className = 'px-2 py-0.5 rounded bg-emerald-950 border border-emerald-500 text-[9px] font-bold text-emerald-300';
-    }
-    if (joyRing) joyRing.className = 'p-1 rounded-full border-2 border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.5)]';
-  } else if (autoCount > 0) {
-    if (hudAuto) {
-      hudAuto.textContent = `AUTO: ARMED (${autoCount})`;
-      hudAuto.className = 'px-2 py-0.5 rounded bg-zinc-900 border border-emerald-500/50 text-[9px] font-bold text-emerald-400';
-    }
-    if (joyRing) joyRing.className = 'p-1 rounded-full border-2 border-emerald-500/60';
-  } else {
-    if (hudAuto) {
-      hudAuto.textContent = 'AUTO: OFF';
-      hudAuto.className = 'px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[9px] font-bold text-zinc-400';
-    }
-    if (joyRing) joyRing.className = 'p-1 rounded-full border-2 border-zinc-600';
-  }
-
-  // Transport / Mic Capture / Sample Preview badge on PS1 screen
-  const stateBadge = document.getElementById('hudStateBadge');
-  if (stateBadge) {
-    if (state.samplerUI.recordStatus === 'recording') {
-      stateBadge.textContent = `● MIC REC // S${formatSlotNumber(state.samplerUI.targetSlot)}`;
-      stateBadge.className = 'bg-red-600 text-white px-2 py-0.5 rounded font-bold tracking-wide animate-pulse';
-    } else if (state.samplerUI.recordStatus === 'requesting') {
-      stateBadge.textContent = 'MIC PERMISSION...';
-      stateBadge.className = 'bg-amber-500 text-black px-2 py-0.5 rounded font-bold tracking-wide';
-    } else if (state.samplerUI.previewSlot !== null) {
-      stateBadge.textContent = `▶ PREVIEW // S${formatSlotNumber(state.samplerUI.previewSlot)}`;
-      stateBadge.className = 'bg-[#2f80ed] text-white px-2 py-0.5 rounded font-bold tracking-wide';
-    } else if (state.isRecording) {
-      stateBadge.textContent = `● LIVE REC // STEP ${String(state.currentStep + 1).padStart(2, '0')}`;
-      stateBadge.className = 'bg-red-600 text-white px-2 py-0.5 rounded font-bold tracking-wide animate-pulse';
-    } else if (state.isPlaying) {
-      stateBadge.textContent = `▶ STEP ${String(state.currentStep + 1).padStart(2, '0')}/16 // ${state.bpm}`;
-      stateBadge.className = 'bg-emerald-600 text-white px-2 py-0.5 rounded font-bold tracking-wide';
-    } else {
-      stateBadge.textContent = `READY // ${state.bpm} BPM`;
-      stateBadge.className = 'bg-[#d93829] text-white px-2 py-0.5 rounded font-bold tracking-wide';
-    }
-  }
-
+  setTextById('routingSummaryText', `BANK[${loadedStr}/19] → TRK ${trk.id} [${slotTag}]`);
+  updateAutoStatusBadges(autoCount);
+  updateStateBadge();
   renderLeftContextPanel();
 }
 
 export function showChordCallout(label) {
-  const banner = document.getElementById('hudCenterCallout');
-  const txt = document.getElementById('hudChordBigText');
+  const banner = getEl('hudCenterCallout');
+  const txt = getEl('hudChordBigText');
   if (!banner || !txt) return;
-  txt.textContent = label;
-  banner.classList.remove('hidden');
+  setText(txt, label);
+  setHidden(banner, false);
   clearTimeout(state.chordCalloutTimer);
-  state.chordCalloutTimer = setTimeout(() => banner.classList.add('hidden'), 1000);
+  state.chordCalloutTimer = setTimeout(() => setHidden(banner, true), 1000);
+}
+
+function ensureSkyGradients(h) {
+  if (!ps1Ctx || (skyNormalGrad && skyAlertGrad && skyGradHeight === h)) return;
+  skyGradHeight = h;
+
+  skyNormalGrad = ps1Ctx.createLinearGradient(0, 0, 0, h);
+  skyNormalGrad.addColorStop(0, '#070f1f');
+  skyNormalGrad.addColorStop(0.55, '#122747');
+  skyNormalGrad.addColorStop(1, '#070a12');
+
+  skyAlertGrad = ps1Ctx.createLinearGradient(0, 0, 0, h);
+  skyAlertGrad.addColorStop(0, '#290808');
+  skyAlertGrad.addColorStop(0.55, '#471010');
+  skyAlertGrad.addColorStop(1, '#08090c');
+}
+
+function compareFaceDepth(a, b) {
+  return b.z - a.z;
 }
 
 function animatePS1Display(nowMs) {
   if (!ps1Canvas || !ps1Ctx) return;
 
+  // Pace to <= ~60fps (prevents 120Hz iPad ProMotion from burning 2x CPU/GPU frames)
+  const rawDtMs = lastRafTimestamp ? (nowMs - lastRafTimestamp) : 16.67;
+  if (lastRafTimestamp && rawDtMs < 15.0) {
+    requestAnimationFrame(animatePS1Display);
+    return;
+  }
+  lastRafTimestamp = nowMs;
+  const dtNorm = Math.min(2.5, Math.max(0.25, rawDtMs / 16.667));
+
   const w = ps1Canvas.width;
   const h = ps1Canvas.height;
+  const halfW = w * 0.5;
+  const halfH = h * 0.5;
   const t = nowMs * 0.001;
 
-  state.visualPulse *= 0.89;
+  state.visualPulse *= Math.pow(0.89, dtNorm);
+  if (state.visualPulse < 0.001) state.visualPulse = 0;
+
   const jx = state.joystick.x;
   const jy = state.joystick.y;
   const joyMag = Math.min(1, Math.hypot(jx, jy));
 
-  // 1. 90s Japanese PS1 Horizon Gradient
-  const sky = ps1Ctx.createLinearGradient(0, 0, 0, h);
-  if (state.isRecording || state.samplerUI.recordStatus === 'recording' || joyMag > 0.72) {
-    sky.addColorStop(0, '#290808');
-    sky.addColorStop(0.55, '#471010');
-    sky.addColorStop(1, '#08090c');
-  } else {
-    sky.addColorStop(0, '#070f1f');
-    sky.addColorStop(0.55, '#122747');
-    sky.addColorStop(1, '#070a12');
-  }
-  ps1Ctx.fillStyle = sky;
+  // 1. 90s Japanese PS1 Horizon Gradient (cached)
+  ensureSkyGradients(h);
+  const alertMode = state.isRecording || state.samplerUI.recordStatus === 'recording' || joyMag > 0.72;
+  ps1Ctx.fillStyle = alertMode ? skyAlertGrad : skyNormalGrad;
   ps1Ctx.fillRect(0, 0, w, h);
 
-  // 2. Retro Perspective Floor Grid
+  // 2. Retro Perspective Floor Grid (batched single path stroke)
   ps1Ctx.strokeStyle = state.isPlaying ? 'rgba(56, 189, 248, 0.36)' : 'rgba(120, 155, 200, 0.22)';
   ps1Ctx.lineWidth = 1;
   const horizon = h * 0.56;
   const zScroll = (t * (state.isPlaying ? state.bpm / 45 : 0.35)) % 1;
 
+  ps1Ctx.beginPath();
   for (let i = -6; i <= 6; i++) {
-    ps1Ctx.beginPath();
-    ps1Ctx.moveTo(w / 2 + i * 11, horizon);
-    ps1Ctx.lineTo(w / 2 + i * 52, h);
-    ps1Ctx.stroke();
+    ps1Ctx.moveTo(halfW + i * 11, horizon);
+    ps1Ctx.lineTo(halfW + i * 52, h);
   }
   for (let r = 0; r < 6; r++) {
     const p = (r + zScroll) / 6;
     const y = Math.round(horizon + Math.pow(p, 1.7) * (h - horizon));
-    ps1Ctx.beginPath();
     ps1Ctx.moveTo(0, y);
     ps1Ctx.lineTo(w, y);
-    ps1Ctx.stroke();
   }
+  ps1Ctx.stroke();
 
   // 3. 19-Slot Soundbank Orbit Ring (Wireframe for 0/19 empty, solid for loaded)
-  const loadedCount = getLoadedCount();
+  const loadedCount = cachedLoadedCount;
   for (let i = 0; i < 19; i++) {
     const theta = (i / 19) * Math.PI * 2 + t * 0.6;
-    const ox = Math.round(w / 2 + Math.cos(theta) * 85);
-    const oy = Math.round(h / 2 + Math.sin(theta) * 24);
+    const ox = Math.round(halfW + Math.cos(theta) * 85);
+    const oy = Math.round(halfH + Math.sin(theta) * 24);
     const slot = state.soundbank[i];
 
     if (slot.loaded) {
@@ -896,12 +1479,22 @@ function animatePS1Display(nowMs) {
   }
 
   // 4. Low-Poly 3D Polyhedron warped in real time by X/Y Joystick & Automation
-  rotY += 0.018 * (state.isPlaying ? 1.8 : 0.75) + jx * 0.045;
+  rotY += (0.018 * (state.isPlaying ? 1.8 : 0.75) + jx * 0.045) * dtNorm;
   const rotX = 0.35 + Math.sin(t * 1.2) * 0.16 + jy * 0.65;
   const meshScale = 34 + state.visualPulse * 11 + loadedCount * 0.35;
 
-  const projected = POLY_VERTS.map((v, idx) => {
-    let [x, y, z] = v;
+  const cosY = Math.cos(rotY);
+  const sinY = Math.sin(rotY);
+  const cosX = Math.cos(rotX);
+  const sinX = Math.sin(rotX);
+  const snap = joyMag > 0.6 ? 2.5 : 1.5;
+  const fov = 4.2;
+
+  for (let idx = 0; idx < POLY_VERTS.length; idx++) {
+    const v = POLY_VERTS[idx];
+    let x = v[0];
+    let y = v[1];
+    let z = v[2];
 
     if (joyMag > 0.04) {
       x += Math.sin(t * 7 + idx * 1.7) * jx * 0.52;
@@ -909,37 +1502,36 @@ function animatePS1Display(nowMs) {
       z += Math.sin(t * 5 + idx) * joyMag * 0.32;
     }
 
-    const cosY = Math.cos(rotY);
-    const sinY = Math.sin(rotY);
     const x1 = x * cosY - z * sinY;
     const z1 = z * cosY + x * sinY;
-
-    const cosX = Math.cos(rotX);
-    const sinX = Math.sin(rotX);
     const y2 = y * cosX - z1 * sinX;
     const z2 = z1 * cosX + y * sinX;
-
-    const fov = 4.2;
     const persp = fov / (fov + z2 + 2.2);
-    const snap = joyMag > 0.6 ? 2.5 : 1.5;
 
-    return {
-      x: Math.round((w / 2 + x1 * meshScale * persp) / snap) * snap,
-      y: Math.round((h / 2 - y2 * meshScale * persp) / snap) * snap,
-      z: z2
-    };
-  });
+    const out = projectedVerts[idx];
+    out.x = Math.round((halfW + x1 * meshScale * persp) / snap) * snap;
+    out.y = Math.round((halfH - y2 * meshScale * persp) / snap) * snap;
+    out.z = z2;
+  }
 
-  const sortedFaces = POLY_FACES.map(f => {
-    const v0 = projected[f.v[0]];
-    const v1 = projected[f.v[1]];
-    const v2 = projected[f.v[2]];
-    return { f, v0, v1, v2, z: (v0.z + v1.z + v2.z) / 3 };
-  }).sort((a, b) => b.z - a.z);
+  for (let i = 0; i < sortedFaces.length; i++) {
+    const entry = sortedFaces[i];
+    const fv = entry.f.v;
+    const v0 = projectedVerts[fv[0]];
+    const v1 = projectedVerts[fv[1]];
+    const v2 = projectedVerts[fv[2]];
+    entry.v0 = v0;
+    entry.v1 = v1;
+    entry.v2 = v2;
+    entry.z = (v0.z + v1.z + v2.z) / 3;
+  }
+  sortedFaces.sort(compareFaceDepth);
 
-  sortedFaces.forEach(({ f, v0, v1, v2, z }) => {
+  const isEmptySamplerWire = loadedCount === 0 && DECK_MODES[state.modeIndex] === 'SAMPLER';
+  for (let i = 0; i < sortedFaces.length; i++) {
+    const { f, v0, v1, v2, z } = sortedFaces[i];
     const cross = (v1.x - v0.x) * (v2.y - v0.y) - (v1.y - v0.y) * (v2.x - v0.x);
-    if (cross < 0) return;
+    if (cross < 0) continue;
 
     const shade = Math.max(0.35, Math.min(1.25, 0.95 - z * 0.25 + state.visualPulse * 0.3));
     const r = Math.min(255, Math.round(f.rgb[0] * shade));
@@ -952,7 +1544,7 @@ function animatePS1Display(nowMs) {
     ps1Ctx.lineTo(v2.x, v2.y);
     ps1Ctx.closePath();
 
-    if (loadedCount === 0 && DECK_MODES[state.modeIndex] === 'SAMPLER') {
+    if (isEmptySamplerWire) {
       ps1Ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.22)`;
       ps1Ctx.fill();
       ps1Ctx.strokeStyle = `rgb(${r}, ${g}, ${b})`;
@@ -965,7 +1557,7 @@ function animatePS1Display(nowMs) {
       ps1Ctx.lineWidth = 1;
       ps1Ctx.stroke();
     }
-  });
+  }
 
   requestAnimationFrame(animatePS1Display);
 }
@@ -975,6 +1567,9 @@ export function startPS1Display() {
   if (!ps1Canvas) return;
   ps1Ctx = ps1Canvas.getContext('2d');
   if (!ps1Ctx || rafRunning) return;
+  cachedLoadedCount = getLoadedCount();
+  ensureSkyGradients(ps1Canvas.height);
   rafRunning = true;
+  lastRafTimestamp = 0;
   requestAnimationFrame(animatePS1Display);
 }

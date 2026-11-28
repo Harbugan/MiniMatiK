@@ -7,11 +7,13 @@
  */
 import { state } from './state.js';
 import { playClick } from './audio.js';
-import { updateAllHUD, syncLiveJoystickReadout } from './display.js';
+import { updateAllHUD, syncLiveJoystickReadout, syncLiveAutoStep } from './display.js';
 
 let joystickWell = null;
 let joystickCap = null;
 let activeJoystickPointerId = null;
+let dragWellRect = null;
+let onAutoStepRecordedCb = null;
 
 export function setJoystickPosition(nx, ny) {
   // Clamp within unit circle
@@ -26,7 +28,10 @@ export function setJoystickPosition(nx, ny) {
   const cap = joystickCap || document.getElementById('joystickCap');
   if (cap) {
     const maxTravelPx = 18;
-    cap.style.transform = `translate(${nx * maxTravelPx}px, ${-ny * maxTravelPx}px)`;
+    const transform = `translate(${(nx * maxTravelPx).toFixed(1)}px, ${(-ny * maxTravelPx).toFixed(1)}px)`;
+    if (cap.style.transform !== transform) {
+      cap.style.transform = transform;
+    }
   }
 
   syncLiveJoystickReadout(nx, ny);
@@ -35,16 +40,18 @@ export function setJoystickPosition(nx, ny) {
 export function renderMutateConfigUI() {
   document.querySelectorAll('.x-target-btn').forEach(btn => {
     const active = btn.dataset.xTarget === state.joystick.xTarget;
-    btn.className = active
+    const cls = active
       ? 'x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-cyan-500 text-black'
       : 'x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
+    if (btn.className !== cls) btn.className = cls;
   });
 
   document.querySelectorAll('.y-target-btn').forEach(btn => {
     const active = btn.dataset.yTarget === state.joystick.yTarget;
-    btn.className = active
+    const cls = active
       ? 'y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-amber-400 text-black'
       : 'y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
+    if (btn.className !== cls) btn.className = cls;
   });
 
   updateAllHUD();
@@ -52,7 +59,7 @@ export function renderMutateConfigUI() {
 
 function handleJoystickPointer(clientX, clientY) {
   if (!joystickWell) return;
-  const rect = joystickWell.getBoundingClientRect();
+  const rect = dragWellRect || joystickWell.getBoundingClientRect();
   const cx = rect.left + rect.width / 2;
   const cy = rect.top + rect.height / 2;
   const radius = rect.width / 2;
@@ -62,10 +69,15 @@ function handleJoystickPointer(clientX, clientY) {
 
   // If Playing + Recording, record live X/Y motion onto current step immediately
   if (state.isPlaying && state.isRecording) {
-    const stepObj = state.scenes[state.currentScene][state.activeTrack][state.currentStep];
+    const stepIdx = state.currentStep;
+    const stepObj = state.scenes[state.currentScene][state.activeTrack][stepIdx];
+    const hadAuto = stepObj.autoX !== null || stepObj.autoY !== null;
     stepObj.autoX = state.joystick.x;
     stepObj.autoY = state.joystick.y;
-    updateAllHUD();
+    syncLiveAutoStep(stepIdx, !hadAuto);
+    if (!hadAuto && typeof onAutoStepRecordedCb === 'function') {
+      onAutoStepRecordedCb(stepIdx);
+    }
   }
 }
 
@@ -84,9 +96,10 @@ export function clearTrackAutomation(onAfterClear) {
   updateAllHUD();
 }
 
-export function initMutate({ onAutomationCleared } = {}) {
+export function initMutate({ onAutomationCleared, onAutoStepRecorded } = {}) {
   joystickWell = document.getElementById('joystickWell');
   joystickCap = document.getElementById('joystickCap');
+  onAutoStepRecordedCb = typeof onAutoStepRecorded === 'function' ? onAutoStepRecorded : null;
 
   if (joystickWell) {
     joystickWell.addEventListener('pointerdown', (e) => {
@@ -94,6 +107,7 @@ export function initMutate({ onAutomationCleared } = {}) {
       e.preventDefault();
       activeJoystickPointerId = e.pointerId;
       state.joystick.isDragging = true;
+      dragWellRect = joystickWell.getBoundingClientRect();
       if (typeof joystickWell.setPointerCapture === 'function') {
         try { joystickWell.setPointerCapture(e.pointerId); } catch (_) {}
       }
@@ -108,6 +122,7 @@ export function initMutate({ onAutomationCleared } = {}) {
     const releaseJoystick = (e) => {
       if (e.pointerId !== activeJoystickPointerId) return;
       activeJoystickPointerId = null;
+      dragWellRect = null;
       state.joystick.isDragging = false;
       if (state.joystick.springReturn) {
         setJoystickPosition(0, 0);

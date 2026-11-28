@@ -103,6 +103,35 @@ test('js/display.js remains strictly passive with zero DOM input event listeners
   assert.doesNotMatch(displayJs, /addEventListener\s*\(/, 'js/display.js must remain strictly passive with zero event listeners');
   assert.match(displayJs, /export function updateAllHUD\b/);
   assert.match(displayJs, /export function renderLeftContextPanel\b/);
+  assert.match(displayJs, /export function updateVisualStepHUD\b/);
   assert.match(displayJs, /export function syncLiveJoystickReadout\b/);
+  assert.match(displayJs, /export function syncLiveAutoStep\b/);
+  assert.match(displayJs, /export function syncLiveStrumReadout\b/);
+  assert.match(displayJs, /export function syncLiveChordVoicing\b/);
   assert.match(displayJs, /export function syncLeftRecordTimer\b/);
 });
+
+test('js/sequencer.js preserves persistent step buttons and avoids DOM rebuilds during playback ticks', () => {
+  const sequencerJs = fs.readFileSync(path.join(REPO_ROOT, 'js/sequencer.js'), 'utf8');
+  const handleVisualBlock = extractBlock(sequencerJs, 'function handleVisualStep(', '\n}');
+  const renderGridBlock = extractBlock(sequencerJs, 'export function renderSequencerGrid()', '\n}');
+
+  assert.doesNotMatch(handleVisualBlock, /\brenderSequencerGrid\s*\(/, 'handleVisualStep must not rebuild/re-render full step grid on every tick');
+  assert.doesNotMatch(handleVisualBlock, /\bupdateAllHUD\s*\(/, 'handleVisualStep must use lightweight updateVisualStepHUD instead of full updateAllHUD');
+  assert.match(handleVisualBlock, /\bupdateSequencerPlayhead\s*\(/, 'handleVisualStep must update playhead incrementally');
+  assert.match(handleVisualBlock, /\bupdateVisualStepHUD\s*\(/, 'handleVisualStep must call lightweight updateVisualStepHUD');
+  assert.doesNotMatch(renderGridBlock, /innerHTML\s*=/, 'renderSequencerGrid must not wipe/recreate step buttons via innerHTML');
+  assert.match(sequencerJs, /function ensureSequencerGridBuilt\s*\(/, 'Step buttons must be created once via ensureSequencerGridBuilt');
+});
+
+test('js/mutate.js and js/chordmatik.js avoid full updateAllHUD() storms on continuous drag/input events', () => {
+  const mutateJs = fs.readFileSync(path.join(REPO_ROOT, 'js/mutate.js'), 'utf8');
+  const chordmatikJs = fs.readFileSync(path.join(REPO_ROOT, 'js/chordmatik.js'), 'utf8');
+  const joyHandlerBlock = extractBlock(mutateJs, 'function handleJoystickPointer(', '\n}');
+
+  assert.doesNotMatch(joyHandlerBlock, /\bupdateAllHUD\s*\(/, 'handleJoystickPointer must not call full updateAllHUD on pointermove');
+  assert.match(joyHandlerBlock, /\bsyncLiveAutoStep\s*\(/, 'handleJoystickPointer must use lightweight syncLiveAutoStep during PLAY+REC');
+  assert.match(chordmatikJs, /\bsyncLiveStrumReadout\s*\(/, 'STRUM slider input must use lightweight syncLiveStrumReadout');
+  assert.match(chordmatikJs, /\bsyncLiveChordVoicing\s*\(/, 'ChordMatiK pad trigger must use lightweight syncLiveChordVoicing');
+});
+
