@@ -61,3 +61,9 @@ See DECISIONS.md. PR numbering is provisional and may be refined before each con
 - **Contract ready for review:** `TASKS/PR05-REAL-SEQUENCER.md`. The implementation must replace SEQ-16 legacy oscillator and setInterval timing with user-sample playback and a Web Audio-clock scheduler while retaining PR04 behavior and existing step automation.
 - **Explicit exclusions:** Song arrangement/chaining, sample editing (planned after PR05), Mutate DSP and project persistence. Do not renumber PR06/PR07.
 - **Release gate:** Separate owner authorization before Antigravity implementation, physical iPad QA and explicit merge approval.
+
+## Product-wide display/control alignment — 2026-11-28
+- **APPROVED UX PRINCIPLE:** LEFT = SEE & UNDERSTAND; RIGHT = TOUCH & PLAY. All future design decisions, task contracts and QA must enforce this division; see DESIGN-SYSTEM.md and DECISIONS.md.
+- **PLANNED — Existing UI retrofit:** Audit and progressively relocate information-heavy right-side overlays and contextual feedback into left-display states. Include scene selection/overview, scene copy, note detail, sampler/soundbank, ChordMatiK and Mutator. Preserve existing functionality and touch access; separate focused implementation PR(s), owner authorization and iPad QA required.
+- **PLANNED — Scene/Song playback design:** Scene loops versus a user-defined song arrangement; song sequencing/chaining is not part of PR05 and needs explicit product design before implementation.
+- **PR05 / GitHub PR #8 QA:** Owner reports 23/23 physical iPad tests PASS, zero FAIL, with two nonblocking UX observations: missing Scene/Song selection and display/control overlay placement. QA approval is not an automatic merge authorization. Update implementation status after merge verification.
