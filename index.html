@@ -15,85 +15,52 @@
 </head>
 <body>
 
-  <!-- FULL-BLEED IPAD 11" LANDSCAPE WORKSTATION -->
+  <!-- =======================================================================
+       FULL-BLEED IPAD 11" LANDSCAPE WORKSTATION
+       BINDING UX ARCHITECTURE:
+       - LEFT DISPLAY = SEE & UNDERSTAND (STRICTLY NON-INTERACTIVE)
+       - RIGHT CONTROL SURFACE = TOUCH & PLAY (100% OF ALL INTERACTION)
+       ======================================================================= -->
   <div class="ipad-app-frame">
 
     <!-- =====================================================================
-         1. TOP HEADER BAR: BRAND + SCENE (01/64) + BPM + SOUNDBANK STATUS
+         LEFT COLUMN: STRICTLY NON-INTERACTIVE DISPLAY (SEE & UNDERSTAND)
+         Zero buttons, inputs, select elements, drag handles, or touch targets.
          ===================================================================== -->
-    <header class="grid grid-cols-12 gap-2.5 items-center bg-[#dcd5c2] rounded-xl px-3 py-2 border border-[#bbb39e] shadow-sm">
+    <aside id="leftDisplayColumn" class="left-display-surface" aria-label="MiniMatik Status Display (Read-Only)">
 
-      <!-- Left: MiniMatik Brand + Japanese Katakana + H∆RBUGΛП -->
-      <div class="col-span-12 md:col-span-5 flex items-center justify-between md:justify-start gap-2.5">
-        <div class="vermilion-badge px-2.5 py-1 rounded-lg text-white flex items-center gap-2 shrink-0">
-          <span class="font-display-jp font-bold text-base sm:text-lg tracking-tight leading-none">MiniMatik</span>
-          <span class="font-jp font-bold text-[11px] bg-black/25 px-1.5 py-0.5 rounded tracking-wider">ミニマティック</span>
-        </div>
-
-        <div class="leading-tight">
-          <div class="text-[10px] font-mono-tech font-extrabold tracking-widest text-[#1c1e22]">CREATED BY H∆RBUGΛП</div>
-          <div class="text-[8px] font-mono-tech text-[#575142] tracking-wider">32-BIT GTE SAMPLING WORKSTATION</div>
-        </div>
-
-        <!-- Industrial Vent Grooves -->
-        <div class="hidden xl:flex items-center gap-1 ml-1" aria-hidden="true">
-          <div class="vent-slot w-1 h-5"></div>
-          <div class="vent-slot w-1 h-5"></div>
-          <div class="vent-slot w-1 h-5"></div>
-          <div class="vent-slot w-1 h-5"></div>
-        </div>
-      </div>
-
-      <!-- Center: Scene Selector (01 to 64) + Quick Jump -->
-      <div class="col-span-7 md:col-span-4 flex items-center justify-center gap-2">
-        <div class="charcoal-bay rounded-xl px-2.5 py-1 flex items-center gap-2 text-white font-mono-tech">
-          <button id="scenePrevBtn" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2.5 py-1 rounded text-xs font-bold cursor-pointer">◀</button>
-          <div class="text-center px-1 leading-tight">
-            <div class="text-[8px] text-zinc-400">SCENE <span class="font-jp">場面</span></div>
-            <div class="flex items-center justify-center gap-1">
-              <span id="headerSceneDisplay" class="text-xs sm:text-sm font-extrabold text-amber-300">01/64</span>
-              <span id="headerSceneQueued" class="hidden text-[10px] font-extrabold px-1 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 animate-pulse">→02</span>
-            </div>
+      <!-- Static Brand & Passive Status Bezel -->
+      <div class="bg-[#dcd5c2] rounded-xl px-2.5 py-2 border border-[#bbb39e] shadow-sm flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="vermilion-badge px-2 py-1 rounded-lg text-white flex items-center gap-1.5 shrink-0">
+            <span class="font-display-jp font-bold text-sm sm:text-base tracking-tight leading-none">MiniMatik</span>
+            <span class="font-jp font-bold text-[10px] bg-black/25 px-1 py-0.5 rounded tracking-wider">ミニマティック</span>
           </div>
-          <button id="sceneNextBtn" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2.5 py-1 rounded text-xs font-bold cursor-pointer">▶</button>
-          <button id="sceneJumpBtn" title="Jump +8 scenes" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-cyan-300 px-1.5 py-1 rounded text-[10px] font-bold cursor-pointer border border-zinc-700">+8</button>
-        </div>
-
-        <!-- BPM Control -->
-        <div class="charcoal-bay rounded-xl px-2 py-1 flex items-center gap-1.5 text-white font-mono-tech">
-          <button id="bpmDownBtn" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-1.5 py-1 rounded text-xs font-bold cursor-pointer">-</button>
-          <div class="text-center px-0.5 leading-tight">
-            <div class="text-[8px] text-zinc-400">BPM</div>
-            <div id="headerBpmDisplay" class="text-xs sm:text-sm font-extrabold text-cyan-300">120</div>
+          <div class="leading-tight min-w-0">
+            <div class="text-[9px] font-mono-tech font-extrabold tracking-wider text-[#1c1e22] truncate">CREATED BY H∆RBUGΛП</div>
+            <div class="text-[8px] font-mono-tech text-[#575142] tracking-wider truncate">SEE &amp; UNDERSTAND</div>
           </div>
-          <button id="bpmUpBtn" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-1.5 py-1 rounded text-xs font-bold cursor-pointer">+</button>
+        </div>
+
+        <!-- Passive Bank & Audio Status Indicators (Non-Interactive) -->
+        <div class="flex items-center gap-1.5 font-mono-tech shrink-0">
+          <div class="bg-[#1b1d21] border border-zinc-700 rounded-lg px-2 py-1 flex items-center gap-1.5">
+            <span id="bankHeaderLed" class="w-1.5 h-1.5 rounded-full bg-amber-300"></span>
+            <span id="headerBankPill" class="text-[10px] font-extrabold text-amber-300">BANK 00/19</span>
+          </div>
+          <div class="bg-[#1b1d21] border border-zinc-700 rounded-lg px-2 py-1 flex items-center gap-1">
+            <span id="leftAudioLed" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span id="leftAudioLabel" class="text-[9px] font-bold text-emerald-300">ON</span>
+          </div>
         </div>
       </div>
 
-      <!-- Right: Soundbank Status Pill + Audio Toggle -->
-      <div class="col-span-5 md:col-span-3 flex items-center justify-end gap-2 font-mono-tech">
-        <div class="charcoal-bay rounded-xl px-2.5 py-1.5 flex items-center gap-2 text-white">
-          <span id="bankHeaderLed" class="w-2 h-2 rounded-full bg-amber-300"></span>
-          <span id="headerBankPill" class="text-xs font-extrabold text-amber-300">BANK 00/19</span>
-        </div>
+      <!-- Unified Left Display Bay: PS1-GTE Monitor + Contextual Readout Bay -->
+      <section class="charcoal-bay rounded-2xl p-2.5 flex-1 flex flex-col justify-between gap-2 min-h-0">
 
-        <button id="audioToggleBtn" class="hw-btn bg-[#222428] hover:bg-black text-emerald-300 px-2.5 py-1.5 rounded-xl text-[10px] font-bold flex items-center gap-1.5 cursor-pointer border border-zinc-700">
-          <span id="audioLed" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span id="audioLabel">AUDIO</span>
-        </button>
-      </div>
-    </header>
-
-    <!-- =====================================================================
-         2. MAIN SPLIT WORKSPACE: LEFT PS1 DISPLAY + RIGHT ROTARY 4-MODE DECK
-         ===================================================================== -->
-    <main class="grid grid-cols-12 gap-3 min-h-0">
-
-      <!-- LEFT PANEL (5 Cols): PS1 LOW-POLY MONITOR -->
-      <section class="col-span-12 md:col-span-5 charcoal-bay rounded-2xl p-3 flex flex-col justify-between min-h-0">
         <!-- Monitor Top Bezel -->
-        <div class="flex items-center justify-between text-[10px] font-mono-tech text-zinc-400 mb-1.5 px-1">
-          <div class="flex items-center gap-2">
+        <div class="flex items-center justify-between text-[10px] font-mono-tech text-zinc-400 px-0.5 shrink-0">
+          <div class="flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-[#d93829] shadow-[0_0_6px_#ef4444]"></span>
             <span class="font-bold text-zinc-200 tracking-wider">PS1-GTE MONITOR</span>
             <span class="font-jp text-[9px] text-zinc-500">低ポリゴン表示</span>
@@ -103,15 +70,15 @@
           </span>
         </div>
 
-        <!-- PS1 Low-Poly CRT Screen -->
-        <div class="ps1-monitor-glass rounded-xl border-2 border-black flex-1 w-full min-h-[175px] relative">
-          <canvas id="ps1Canvas" width="260" height="195"></canvas>
+        <!-- PS1 Low-Poly CRT Screen (Visual Instrument Feedback) -->
+        <div class="ps1-monitor-glass rounded-xl border-2 border-black flex-1 w-full min-h-[140px] relative">
+          <canvas id="ps1Canvas" width="260" height="175"></canvas>
 
           <!-- Top HUD Overlay -->
-          <div class="absolute top-2 left-2.5 right-2.5 flex justify-between items-start pointer-events-none z-20 font-mono-tech">
+          <div class="absolute top-2 left-2 right-2 flex justify-between items-start z-20 font-mono-tech">
             <div class="bg-black/75 px-2 py-1 rounded border border-cyan-400/40">
               <div id="hudModeJp" class="text-[9px] font-jp text-cyan-400 leading-none">サウンドバンク</div>
-              <div id="hudModeLabel" class="text-xs sm:text-sm font-extrabold text-white tracking-wider mt-0.5">01. SAMPLER</div>
+              <div id="hudModeLabel" class="text-xs font-extrabold text-white tracking-wider mt-0.5">01. SAMPLER</div>
             </div>
             <div class="bg-black/75 px-2 py-1 rounded border border-amber-400/40 text-right">
               <div id="hudSceneLabel" class="text-xs font-extrabold text-amber-300">SCN 01/64</div>
@@ -120,7 +87,7 @@
           </div>
 
           <!-- Center Dynamic Chord / Live Event Callout -->
-          <div id="hudCenterCallout" class="hidden absolute inset-x-0 top-1/2 -translate-y-1/2 flex justify-center pointer-events-none z-20">
+          <div id="hudCenterCallout" class="hidden absolute inset-x-0 top-1/2 -translate-y-1/2 flex justify-center z-20">
             <div class="bg-black/85 border-2 border-[#d93829] px-4 py-1.5 rounded-lg text-center shadow-lg">
               <div class="text-[9px] font-mono-tech text-amber-300 tracking-widest">CHORDMATIK LIVE</div>
               <div id="hudChordBigText" class="text-xl font-display-jp font-bold text-white tracking-wide">Cmaj7</div>
@@ -128,10 +95,10 @@
           </div>
 
           <!-- Bottom HUD Overlay -->
-          <div class="absolute bottom-2 left-2.5 right-2.5 flex justify-between items-end pointer-events-none z-20 font-mono-tech text-[10px]">
+          <div class="absolute bottom-2 left-2 right-2 flex justify-between items-end z-20 font-mono-tech text-[10px]">
             <div class="bg-black/75 px-2 py-0.5 rounded border border-white/15 text-zinc-200">
               <span class="text-zinc-400">XY:</span>
-              <span id="hudXyReadout" class="font-bold text-cyan-300">0.00 / 0.00</span>
+              <span id="hudXyReadout" class="font-bold text-cyan-300">+0.00 / +0.00</span>
             </div>
             <div id="hudStateBadge" class="bg-[#d93829] text-white px-2 py-0.5 rounded font-bold tracking-wide">
               READY // 120 BPM
@@ -139,183 +106,229 @@
           </div>
         </div>
 
-        <!-- Monitor Footer: Signal Routing Summary -->
-        <div class="mt-2 pt-1.5 border-t border-zinc-800 flex items-center justify-between text-[10px] font-mono-tech px-1">
-          <span class="text-zinc-400">ROUTING:</span>
-          <span id="routingSummaryText" class="text-amber-300 font-bold">BANK[00/19] → TRK 1 [NO SAMPLE]</span>
+        <!-- Queued Scene Global Alert Strip (Visible across all modes when next-bar scene is queued) -->
+        <div id="leftQueuedBanner" class="hidden px-2.5 py-1 rounded-lg bg-cyan-950/85 border border-cyan-400/60 font-mono-tech text-[10px] text-cyan-200 flex items-center justify-between gap-2 shrink-0">
+          <span id="leftQueuedText" class="font-extrabold tracking-wide truncate">NEXT BAR → SCN 02</span>
+          <span id="leftQueuedMeta" class="text-[9px] text-cyan-300 shrink-0">EMPTY</span>
         </div>
-      </section>
 
-      <!-- RIGHT PANEL (7 Cols): 4-POSITION ROTARY MODE DIAL + SWITCHABLE MODULE BAY -->
-      <section class="col-span-12 md:col-span-7 charcoal-bay rounded-2xl p-3.5 flex flex-col justify-between text-[#f5f2e9] min-h-0">
+        <!-- Contextual Display Readout Bay (Mode-Reactive Passive Information Surface) -->
+        <div id="leftContextPanel" class="display-readout-bay rounded-xl p-2.5 font-mono-tech text-[#f5f2e9] h-[238px] flex flex-col justify-between shrink-0" aria-live="polite">
+          <!-- Populated purely by js/display.js based on active mode & right-side actions -->
+        </div>
+
+        <!-- Monitor Footer: Signal Routing Summary -->
+        <div class="pt-1 border-t border-zinc-800 flex items-center justify-between text-[10px] font-mono-tech px-0.5 shrink-0 gap-2">
+          <span class="text-zinc-400 shrink-0">ROUTING:</span>
+          <span id="routingSummaryText" class="text-amber-300 font-bold truncate">BANK[00/19] → TRK 1 [EMPTY]</span>
+        </div>
+
+      </section>
+    </aside>
+
+    <!-- =====================================================================
+         RIGHT COLUMN: INTERACTIVE CONTROL SURFACE (TOUCH & PLAY)
+         100% of user interaction: Scene, BPM, Audio, Mode Dial, Mode Decks,
+         Persistent X/Y Mutate Joystick, 7-Track Selector, and Transport.
+         ===================================================================== -->
+    <main id="rightControlColumn" class="right-control-surface" aria-label="MiniMatik Interactive Control Surface">
+
+      <!-- 1. RIGHT TOP GLOBAL UTILITY BAR: SCENE (01/64) + BPM + AUDIO -->
+      <header class="bg-[#dcd5c2] rounded-xl px-2.5 py-1.5 border border-[#bbb39e] shadow-sm flex items-center justify-between gap-2 shrink-0">
+
+        <!-- Scene Navigation (01 to 64, queued next bar while playing) -->
+        <div class="charcoal-bay rounded-xl px-2 py-1 flex items-center gap-1.5 text-white font-mono-tech">
+          <button id="scenePrevBtn" type="button" aria-label="Previous scene" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2.5 py-1 rounded text-xs font-bold cursor-pointer">◀</button>
+          <div class="text-center px-1 leading-tight min-w-[62px]">
+            <div class="text-[8px] text-zinc-400">SCENE <span class="font-jp">場面</span></div>
+            <div class="flex items-center justify-center gap-1">
+              <span id="headerSceneDisplay" class="text-xs font-extrabold text-amber-300 tabular-nums">01/64</span>
+              <span id="headerSceneQueued" class="hidden text-[9px] font-extrabold px-1 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 animate-pulse">→02</span>
+            </div>
+          </div>
+          <button id="sceneNextBtn" type="button" aria-label="Next scene" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2.5 py-1 rounded text-xs font-bold cursor-pointer">▶</button>
+          <button id="sceneJumpBtn" type="button" title="Jump +8 scenes" aria-label="Jump forward 8 scenes" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-cyan-300 px-2 py-1 rounded text-[10px] font-bold cursor-pointer border border-zinc-700">+8</button>
+        </div>
+
+        <!-- BPM Adjustment -->
+        <div class="charcoal-bay rounded-xl px-2 py-1 flex items-center gap-1.5 text-white font-mono-tech">
+          <button id="bpmDownBtn" type="button" aria-label="Decrease BPM" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2 py-1 rounded text-xs font-bold cursor-pointer">-</button>
+          <div class="text-center px-1 leading-tight min-w-[40px]">
+            <div class="text-[8px] text-zinc-400">BPM</div>
+            <div id="headerBpmDisplay" class="text-xs font-extrabold text-cyan-300 tabular-nums">120</div>
+          </div>
+          <button id="bpmUpBtn" type="button" aria-label="Increase BPM" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2 py-1 rounded text-xs font-bold cursor-pointer">+</button>
+        </div>
+
+        <!-- Industrial Vent Grooves + Audio Master Toggle -->
+        <div class="flex items-center gap-2 font-mono-tech">
+          <div class="hidden xl:flex items-center gap-1" aria-hidden="true">
+            <div class="vent-slot w-1 h-5"></div>
+            <div class="vent-slot w-1 h-5"></div>
+            <div class="vent-slot w-1 h-5"></div>
+            <div class="vent-slot w-1 h-5"></div>
+          </div>
+          <button id="audioToggleBtn" type="button" aria-label="Toggle master audio" class="hw-btn bg-[#222428] hover:bg-black text-emerald-300 px-2.5 py-1.5 rounded-xl text-[10px] font-bold flex items-center gap-1.5 cursor-pointer border border-zinc-700">
+            <span id="audioLed" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span id="audioLabel">AUDIO</span>
+          </button>
+        </div>
+
+      </header>
+
+      <!-- 2. RIGHT 4-POSITION ROTARY MODE DECK -->
+      <section class="charcoal-bay rounded-2xl p-3 flex-1 flex flex-col justify-between text-[#f5f2e9] min-h-0">
 
         <!-- Top Rotary Mode Selector Bar -->
-        <div class="flex items-center justify-between gap-2.5 pb-2.5 mb-2.5 border-b border-zinc-700/80">
-          <div class="flex items-center gap-3">
+        <div class="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-zinc-700/80 shrink-0">
+          <div class="flex items-center gap-2.5 min-w-0">
             <!-- Tactile 4-Position Rotary Encoder Knob -->
-            <button id="modeRotaryDial" title="Tap or scroll to rotate 4-mode dial"
-              class="rotary-encoder w-14 h-14 rounded-full flex items-center justify-center cursor-pointer relative focus:outline-none shrink-0">
-              <div class="w-9 h-9 rounded-full border border-[#9c947e] bg-[#e6e0cf] flex items-center justify-center shadow-inner">
-                <div class="w-1.5 h-4 bg-[#d93829] rounded-full -translate-y-2 shadow"></div>
+            <button id="modeRotaryDial" type="button" title="Tap or scroll to rotate 4-mode dial" aria-label="4-position rotary mode selector"
+              class="rotary-encoder w-12 h-12 rounded-full flex items-center justify-center cursor-pointer relative focus:outline-none shrink-0">
+              <div class="w-8 h-8 rounded-full border border-[#9c947e] bg-[#e6e0cf] flex items-center justify-center shadow-inner">
+                <div class="w-1.5 h-3.5 bg-[#d93829] rounded-full -translate-y-1.5 shadow"></div>
               </div>
             </button>
 
-            <div>
-              <div class="text-[9px] font-mono-tech text-zinc-400 tracking-widest">4-POS ROTARY SELECTOR <span class="font-jp text-zinc-500">モード切替</span></div>
-              <div class="flex flex-wrap items-center gap-1 mt-1">
-                <button data-mode="SAMPLER" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
+            <div class="min-w-0">
+              <div class="text-[8px] font-mono-tech text-zinc-400 tracking-widest">4-POS ROTARY SELECTOR <span class="font-jp text-zinc-500">モード切替</span></div>
+              <div class="flex flex-wrap items-center gap-1 mt-1" role="tablist" aria-label="Instrument modes">
+                <button type="button" role="tab" data-mode="SAMPLER" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
                   01.SAMPLER
                 </button>
-                <button data-mode="CHORDMATIK" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
+                <button type="button" role="tab" data-mode="CHORDMATIK" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
                   02.CHORDMATIK
                 </button>
-                <button data-mode="SEQ" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
+                <button type="button" role="tab" data-mode="SEQ" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
                   03.SEQ-16
                 </button>
-                <button data-mode="MUTATE" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
+                <button type="button" role="tab" data-mode="MUTATE" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
                   04.MUTATE
                 </button>
               </div>
             </div>
           </div>
 
-          <div class="hidden xl:block bg-black/50 px-2.5 py-1.5 rounded-lg border border-zinc-700 text-right font-mono-tech shrink-0">
+          <div class="hidden xl:block bg-black/50 px-2 py-1 rounded-lg border border-zinc-700 text-right font-mono-tech shrink-0">
             <div id="deckJpTag" class="text-[9px] font-jp text-amber-300">サウンドバンク</div>
-            <div id="deckSubTag" class="text-xs font-bold text-cyan-300">00/19 EMPTY</div>
+            <div id="deckSubTag" class="text-[11px] font-bold text-cyan-300">00/19 EMPTY</div>
           </div>
         </div>
 
         <!-- =================================================================
-             MODE 01: SAMPLER (19-SLOT SOUNDBANK, STARTS AT 00/19)
+             MODE 01: SAMPLER (RIGHT CONTROLS — ZERO BLOCKING OVERLAYS)
+             Left display shows slot details, waveform, mic timer & warnings.
              ================================================================= -->
-        <div id="deck-SAMPLER" class="deck-panel relative flex-1 flex flex-col justify-between min-h-0">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <div class="font-mono-tech text-xs min-w-0 flex items-center gap-1.5 truncate">
-              <span class="text-zinc-400 shrink-0">SLOT</span>
-              <span id="samplerSlotId" class="text-amber-300 font-extrabold shrink-0">01</span><span class="text-zinc-500 shrink-0">:</span>
-              <span id="samplerSlotState" class="text-zinc-400 truncate">EMPTY (00/19)</span>
-            </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button id="btnAcquireSlot" type="button" class="hw-btn bg-[#d93829] hover:bg-[#e84738] text-white text-[11px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-pointer">
-                + REC / IMPORT
-              </button>
-              <button id="btnPreviewSample" type="button" disabled class="hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-not-allowed">
-                ▶ PREVIEW
-              </button>
-              <button id="btnAssignSlot" type="button" disabled class="hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-not-allowed">
-                ASSIGN
-              </button>
-              <button id="btnClearSlot" type="button" disabled class="hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-mono-tech font-bold px-2 py-1 rounded-lg cursor-not-allowed">
-                CLR
-              </button>
-            </div>
-          </div>
-
+        <div id="deck-SAMPLER" class="deck-panel relative flex-1 flex flex-col justify-between min-h-0 gap-2">
           <input id="sampleFileInput" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.ogg,.flac,.aif,.aiff,.webm" class="hidden" />
 
-          <!-- 19 Soundbank Slots Grid -->
+          <!-- Shallow Contextual Action Strip (drives Left Display without covering 19-slot grid) -->
+          <div id="samplerContextStrip" class="bg-[#16181c] border border-zinc-700/90 rounded-xl px-2.5 py-2 font-mono-tech shrink-0">
+
+            <!-- State A: Idle Slot Controls -->
+            <div id="samplerStripIdle" class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs flex items-center gap-1.5 min-w-0">
+                <span class="text-zinc-400 shrink-0">SLOT</span>
+                <span id="samplerSlotId" class="text-amber-300 font-extrabold shrink-0">01</span>
+                <span id="samplerSlotBadge" class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-bold truncate">EMPTY</span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button id="btnAcquireSlot" type="button" class="hw-btn bg-[#d93829] hover:bg-[#e84738] text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer">
+                  + REC / IMPORT
+                </button>
+                <button id="btnPreviewSample" type="button" disabled class="hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-not-allowed">
+                  ▶ PREVIEW
+                </button>
+                <button id="btnAssignSlot" type="button" disabled class="hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-not-allowed">
+                  ASSIGN
+                </button>
+                <button id="btnClearSlot" type="button" disabled class="hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-not-allowed">
+                  CLR
+                </button>
+              </div>
+            </div>
+
+            <!-- State B: Empty Slot Acquire Actions (Record / Import / Cancel) -->
+            <div id="samplerStripAcquire" class="hidden items-center justify-between gap-2">
+              <span id="samplerAcquireTag" class="text-[11px] font-extrabold text-amber-300 shrink-0">SLOT 01:</span>
+              <div class="flex items-center gap-2 flex-1 justify-end">
+                <button id="btnOverlayRecord" type="button" class="hw-btn bg-[#d93829] hover:bg-[#e84738] text-white py-1.5 px-3 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer border border-red-400/30">
+                  ● RECORD MIC
+                </button>
+                <button id="btnOverlayImport" type="button" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-1.5 px-3 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer border border-blue-300/30">
+                  ↑ IMPORT FILE
+                </button>
+                <button id="btnAcquireCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 py-1.5 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer">
+                  CANCEL
+                </button>
+              </div>
+            </div>
+
+            <!-- State C: Active Mic Capture Controls (Timer & Status shown on Left Display) -->
+            <div id="samplerStripRecord" class="hidden items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span id="samplerRecordLed" class="w-2.5 h-2.5 rounded-full bg-red-500 rec-blink shrink-0"></span>
+                <span id="samplerRecordTag" class="text-xs font-extrabold text-red-400 truncate">MIC CAPTURE</span>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="btnRecordStop" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-1.5 px-4 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer">
+                  ■ STOP &amp; SAVE
+                </button>
+                <button id="btnRecordCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 py-1.5 px-3 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer">
+                  CANCEL
+                </button>
+              </div>
+            </div>
+
+            <!-- State D: Manual Track Assignment (T1-T7 Inline) -->
+            <div id="samplerStripAssign" class="hidden items-center justify-between gap-1.5">
+              <span id="samplerAssignTag" class="text-[10px] font-extrabold text-cyan-300 shrink-0">ASSIGN→</span>
+              <div id="assignTrackGrid" class="grid grid-cols-7 gap-1 flex-1">
+                <!-- Populated by JS: T1..T7 -->
+              </div>
+              <button id="btnAssignCancel" type="button" aria-label="Cancel assignment" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 px-2 py-1.5 rounded-lg text-[10px] font-bold cursor-pointer shrink-0">
+                ✕
+              </button>
+            </div>
+
+            <!-- State E: Destructive Clear Confirmation (Warning details shown on Left Display) -->
+            <div id="samplerStripClear" class="hidden items-center justify-between gap-2">
+              <span id="samplerClearTag" class="text-[11px] font-extrabold text-red-400 truncate">CONFIRM CLEAR SLOT 01?</span>
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="btnClearConfirm" type="button" class="hw-btn bg-[#d93829] hover:bg-[#e84738] text-white py-1.5 px-3.5 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer">
+                  CONFIRM CLEAR
+                </button>
+                <button id="btnClearCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 py-1.5 px-3 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer">
+                  CANCEL
+                </button>
+              </div>
+            </div>
+
+            <!-- State F: Decoding Busy State -->
+            <div id="samplerStripDecoding" class="hidden items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0"></span>
+                <span class="text-xs font-extrabold text-cyan-300 tracking-wider">DECODING AUDIO — PLEASE WAIT</span>
+              </div>
+              <span class="text-[10px] text-zinc-400">SEE LEFT DISPLAY</span>
+            </div>
+
+          </div>
+
+          <!-- 19 Soundbank Slots Grid (Always Visible & Tactile) -->
           <div id="soundbankGrid" class="grid grid-cols-5 sm:grid-cols-7 gap-2 my-auto">
             <!-- Populated by JS: Slots 01 to 19 -->
           </div>
 
-          <div class="mt-2 pt-1.5 border-t border-zinc-800 flex items-center justify-between gap-2 text-[10px] font-mono-tech text-zinc-400">
-            <span id="samplerFeedbackText" class="truncate">TAP EMPTY SLOT TO RECORD OR IMPORT · SELECT LOADED TO PREVIEW OR ASSIGN</span>
-            <span id="ramUsageText" class="text-emerald-400 font-bold shrink-0">SOUNDBANK: 00/19</span>
-          </div>
-
-          <!-- Compact In-Deck Overlay for Record/Import, Recording State, Assign T1-T7, and Clear Confirmation -->
-          <div id="samplerOverlay" class="hidden absolute inset-0 z-30 bg-black/80 rounded-xl flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="samplerOverlayTitle">
-            <div class="w-full max-w-md bg-[#1a1c20] border-2 border-zinc-600 rounded-2xl p-3.5 shadow-2xl font-mono-tech text-[#f5f2e9]">
-              <div class="flex items-center justify-between gap-2 pb-2 mb-2.5 border-b border-zinc-700">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span id="samplerOverlayLed" class="w-2.5 h-2.5 rounded-full bg-amber-300 shrink-0"></span>
-                  <span id="samplerOverlayTitle" class="text-xs font-extrabold tracking-wider text-white truncate">SLOT 01 // EMPTY</span>
-                </div>
-                <button id="samplerOverlayCloseBtn" type="button" aria-label="Close" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-2 py-0.5 rounded text-xs font-bold cursor-pointer border border-zinc-600">
-                  ✕
-                </button>
-              </div>
-
-              <!-- View 1: Compact Record / Import Choice -->
-              <div id="overlayViewAcquire" class="hidden flex-col gap-2.5">
-                <div id="acquireSubtitle" class="text-[11px] text-zinc-300">Choose how to populate this empty slot:</div>
-                <div class="grid grid-cols-2 gap-2.5">
-                  <button id="btnOverlayRecord" type="button" class="hw-btn bg-[#d93829] hover:bg-[#e84738] text-white py-3 px-3 rounded-xl flex flex-col items-center justify-center gap-1 cursor-pointer border border-red-400/30">
-                    <span class="text-sm font-extrabold tracking-wider">● RECORD</span>
-                    <span class="text-[9px] text-red-100">TAP TO START MIC</span>
-                  </button>
-                  <button id="btnOverlayImport" type="button" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-3 px-3 rounded-xl flex flex-col items-center justify-center gap-1 cursor-pointer border border-blue-300/30">
-                    <span class="text-sm font-extrabold tracking-wider">↑ IMPORT</span>
-                    <span class="text-[9px] text-blue-100">LOCAL AUDIO FILE</span>
-                  </button>
-                </div>
-                <div id="acquireRoutingHint" class="text-[10px] text-zinc-400 pt-1 border-t border-zinc-800"></div>
-              </div>
-
-              <!-- View 2: Active Microphone Recording / Requesting / Processing -->
-              <div id="overlayViewRecord" class="hidden flex-col gap-3">
-                <div class="bg-black/60 border border-zinc-700 rounded-xl p-3 flex items-center justify-between">
-                  <div>
-                    <div id="recordStatusText" class="text-xs font-extrabold text-red-400 tracking-wider">● RECORDING</div>
-                    <div id="recordStatusSub" class="text-[10px] text-zinc-400 mt-0.5">Tap Stop to finish capture</div>
-                  </div>
-                  <div id="recordTimerDisplay" class="text-xl font-extrabold text-amber-300 tabular-nums">00:00.0</div>
-                </div>
-                <div class="grid grid-cols-2 gap-2.5">
-                  <button id="btnRecordStop" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-2.5 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer">
-                    ■ STOP
-                  </button>
-                  <button id="btnRecordCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 py-2.5 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer">
-                    CANCEL
-                  </button>
-                </div>
-              </div>
-
-              <!-- View 3: Manual Assignment (ASSIGN -> T1..T7) -->
-              <div id="overlayViewAssign" class="hidden flex-col gap-2.5">
-                <div id="assignSubtitle" class="text-[11px] text-zinc-300">Select destination track (T1–T7):</div>
-                <div id="assignTrackGrid" class="grid grid-cols-7 gap-1.5">
-                  <!-- Populated by JS: T1..T7 -->
-                </div>
-                <div class="flex items-center justify-between pt-1.5 border-t border-zinc-800 gap-2">
-                  <span class="text-[9px] text-zinc-400">Tapping an assigned track replaces its sample.</span>
-                  <button id="btnAssignCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer shrink-0">
-                    CANCEL
-                  </button>
-                </div>
-              </div>
-
-              <!-- View 4: Destructive Clear Confirmation -->
-              <div id="overlayViewClear" class="hidden flex-col gap-3">
-                <div class="bg-black/50 border border-zinc-700 rounded-xl p-2.5 text-[11px] leading-relaxed">
-                  <div id="clearConfirmSample" class="text-amber-300 font-bold"></div>
-                  <div id="clearConfirmTracks" class="text-zinc-300 mt-1"></div>
-                </div>
-                <div class="grid grid-cols-2 gap-2.5">
-                  <button id="btnClearConfirm" type="button" class="hw-btn bg-[#d93829] hover:bg-[#e84738] text-white py-2 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer">
-                    CLEAR SLOT
-                  </button>
-                  <button id="btnClearCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 py-2 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer">
-                    CANCEL
-                  </button>
-                </div>
-              </div>
-
-              <!-- View 5: Decoding Busy Indicator -->
-              <div id="overlayViewDecoding" class="hidden flex-col items-center justify-center py-4 gap-2">
-                <div id="decodingStatusText" class="text-xs font-extrabold text-cyan-300 tracking-wider">DECODING AUDIO...</div>
-                <div class="text-[10px] text-zinc-400">Validating and storing decoded buffer in bank</div>
-              </div>
-            </div>
-          </div>
         </div>
 
         <!-- =================================================================
              MODE 02: CHORDMATIK (REAL USER-SAMPLE 7-PAD INSTRUMENT — PR04)
+             Left display shows Key/Scale/Voicing/Modifiers & Track status.
              ================================================================= -->
         <div id="deck-CHORDMATIK" class="deck-panel hidden flex-1 flex-col justify-between min-h-0 gap-1.5">
           <!-- Control Row 1: Chromatic KEY, SCALE (MAJ/MIN/HARM), Submode (CHORD/NOTE/DRUM), Octave -->
-          <div class="flex flex-wrap items-center justify-between gap-1.5 bg-black/45 px-2 py-1.5 rounded-xl border border-zinc-800">
+          <div class="flex flex-wrap items-center justify-between gap-1.5 bg-black/45 px-2 py-1.5 rounded-xl border border-zinc-800 shrink-0">
             <!-- Chromatic KEY Selector (12 keys: C..B) -->
             <div class="flex items-center gap-1 font-mono-tech text-[11px]">
               <span class="text-[9px] text-zinc-400 font-bold">KEY</span>
@@ -360,7 +373,7 @@
           </div>
 
           <!-- Control Row 2: Per-Track Playback (1-SHOT/GATE, POLY/MONO, TAPE REF C4) + STRUM Slow-Fast Slider -->
-          <div class="flex flex-wrap items-center justify-between gap-2 bg-[#16181c] px-2 py-1 rounded-xl border border-zinc-800 font-mono-tech text-[10px]">
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-[#16181c] px-2 py-1 rounded-xl border border-zinc-800 font-mono-tech text-[10px] shrink-0">
             <div class="flex items-center gap-1.5">
               <span id="cmTrackModeTag" class="text-amber-300 font-extrabold">T1</span>
               <div class="flex items-center gap-0.5 bg-zinc-900 p-0.5 rounded-md border border-zinc-700" role="group" aria-label="Track playback mode">
@@ -371,7 +384,7 @@
                 <button type="button" data-track-voice="POLY" class="cm-voice-btn px-1.5 py-0.5 rounded font-bold cursor-pointer">POLY</button>
                 <button type="button" data-track-voice="MONO" class="cm-voice-btn px-1.5 py-0.5 rounded font-bold cursor-pointer">MONO</button>
               </div>
-              <span title="Tape playback-rate pitch transposition anchored at C4 (MIDI 60). Real Stretch DSP is planned separately." class="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/80 text-[9px] text-zinc-400 font-bold">
+              <span title="Tape playback-rate pitch transposition anchored at C4 (MIDI 60)." class="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/80 text-[9px] text-zinc-400 font-bold">
                 TAPE · C4
               </span>
             </div>
@@ -387,7 +400,7 @@
           </div>
 
           <!-- Approved 4 Modifiers ABOVE the 7 Chord Pads (Short tap latches · Long hold is momentary) -->
-          <div class="grid grid-cols-4 gap-2" role="group" aria-label="Chord modifiers">
+          <div class="grid grid-cols-4 gap-2 shrink-0" role="group" aria-label="Chord modifiers">
             <button type="button" data-mod="7TH" class="cm-mod-btn hw-btn bg-zinc-800 hover:bg-zinc-700 text-cyan-300 py-2 px-2 rounded-xl font-mono-tech text-xs font-extrabold flex items-center justify-between cursor-pointer border border-zinc-600">
               <span>+7TH</span>
               <span class="cm-mod-state text-[8px] px-1 rounded bg-black/40 text-zinc-500">OFF</span>
@@ -409,7 +422,7 @@
           <!-- Staggered 7-Button ChordMatiK Matrix: 3 Upper (ii, iii, vi) + 4 Lower (I, IV, V, vii°) -->
           <div class="flex flex-col gap-3 my-auto py-1">
             <!-- Upper Row (3 staggered dark keys) -->
-            <div class="grid grid-cols-3 gap-3 px-8 sm:px-12">
+            <div class="grid grid-cols-3 gap-3 px-6 sm:px-10">
               <button type="button" data-degree="1" class="chord-key-upper h-18 sm:h-20 rounded-xl flex flex-col items-center justify-center cursor-pointer">
                 <span id="degRoman-1" class="text-base sm:text-lg font-display-jp font-bold leading-none">ii</span>
                 <span id="degLabel-1" class="text-xs font-mono-tech text-amber-300 mt-1">Dm</span>
@@ -444,28 +457,24 @@
               </button>
             </div>
           </div>
-
-          <div class="pt-1.5 border-t border-zinc-800 flex items-center justify-between gap-2 text-[10px] font-mono-tech text-zinc-400">
-            <span id="cmEngineStatus" class="truncate">TRK 1: UNASSIGNED (SILENT)</span>
-            <span id="cmVoicingReadout" class="text-amber-300 font-bold shrink-0">VOICING: C MAJ</span>
-          </div>
         </div>
 
         <!-- =================================================================
-             MODE 03: SEQ-16 (REAL SAMPLE 16-STEP SEQUENCER × 64 SCENES × 7 TRACKS — PR05)
+             MODE 03: SEQ-16 (RIGHT CONTROLS + NON-BLOCKING CONTEXT DOCK)
+             Left display shows 7x16 Scene Overview, Note Detail list & Copy warnings.
              ================================================================= -->
-        <div id="deck-SEQ" class="deck-panel relative hidden flex-1 flex-col justify-between min-h-0">
-          <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2">
-            <div class="font-mono-tech text-xs flex items-center gap-2">
+        <div id="deck-SEQ" class="deck-panel relative hidden flex-1 flex-col justify-between min-h-0 gap-2">
+          <!-- Top Sequencer Toolbar -->
+          <div class="flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+            <div class="font-mono-tech text-xs flex items-center gap-1.5">
               <span class="text-zinc-200 font-bold">16-STEP MATRIX</span>
               <button id="btnSeqQuantize" type="button" title="Live REC Quantize: ON snaps to nearest 16th; OFF preserves performed timing" class="hw-btn bg-cyan-500/20 border border-cyan-400/70 text-cyan-300 text-[10px] font-mono-tech font-extrabold px-2 py-0.5 rounded-md cursor-pointer">
                 Q: ON
               </button>
-              <span class="text-[9px] text-emerald-400 hidden sm:inline">● AUTO</span>
             </div>
             <div class="flex items-center gap-1.5">
               <button id="btnStepDetail" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-amber-400/50 text-[10px] font-mono-tech font-bold px-2 py-1 rounded-lg cursor-pointer">
-                DETAIL
+                DETAIL S01
               </button>
               <button id="btnRndSteps" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white text-[10px] font-mono-tech font-bold px-2 py-1 rounded-lg cursor-pointer">
                 RND PAT
@@ -479,221 +488,225 @@
             </div>
           </div>
 
-          <!-- 16-Step Tactile Grid -->
-          <div id="sequencerStepGrid" class="grid grid-cols-8 gap-2 my-auto">
+          <!-- 16-Step Tactile Grid (ALWAYS VISIBLE — NEVER OBSCURED BY MODALS) -->
+          <div id="sequencerStepGrid" class="grid grid-cols-8 gap-1.5 my-auto">
             <!-- Populated by JS: Steps 01 to 16 -->
           </div>
 
-          <div class="mt-2 pt-1.5 border-t border-zinc-800 flex items-center justify-between gap-2 text-[10px] font-mono-tech text-zinc-400">
-            <span class="shrink-0">EDITING: <strong id="seqContextLabel" class="text-white">SCN 01 // TRK 1</strong></span>
-            <span id="seqStatusText" class="truncate text-right text-zinc-400">TAP STEP TO TOGGLE · MULTI-EVENT OR DETAIL TO EDIT · REC OVERDUBS</span>
-          </div>
+          <!-- Compact Right-Side Contextual Inspector / Action Dock -->
+          <div id="seqContextDock" class="bg-[#16181c] border border-zinc-700 rounded-xl p-2 font-mono-tech shrink-0">
 
-          <!-- Compact In-Deck Overlay: Note Detail Editor (shown only when requested) -->
-          <div id="seqNoteDetailOverlay" class="hidden absolute inset-0 z-30 bg-black/85 rounded-xl flex items-center justify-center p-2.5" role="dialog" aria-modal="true" aria-labelledby="seqDetailTitle">
-            <div class="w-full h-full bg-[#1a1c20] border-2 border-amber-400/60 rounded-2xl p-3 shadow-2xl font-mono-tech text-[#f5f2e9] flex flex-col justify-between min-h-0">
-              <div class="flex items-center justify-between gap-2 pb-2 border-b border-zinc-700 shrink-0">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="w-2 h-2 rounded-full bg-amber-300 shrink-0"></span>
-                  <span id="seqDetailTitle" class="text-xs font-extrabold tracking-wider text-white truncate">STEP 01 DETAIL // TRK 1 · SCN 01</span>
-                </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <button id="btnSeqDetailAddEvent" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white px-2 py-0.5 rounded text-[10px] font-extrabold cursor-pointer">
-                    + ADD EVENT
-                  </button>
-                  <button id="btnSeqDetailClose" type="button" aria-label="Close Note Detail" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-2 py-0.5 rounded text-xs font-bold cursor-pointer border border-zinc-600">
-                    ✕
-                  </button>
-                </div>
+            <!-- Dock State 1: Quick Step Navigation & Add -->
+            <div id="seqDockDefault" class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <button id="btnSeqStepPrev" type="button" aria-label="Select previous step" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2 py-1 rounded text-[10px] font-bold cursor-pointer border border-zinc-600">◀</button>
+                <span id="seqDockStepTag" class="text-[11px] font-extrabold text-amber-300 px-1">STEP 01</span>
+                <button id="btnSeqStepNext" type="button" aria-label="Select next step" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2 py-1 rounded text-[10px] font-bold cursor-pointer border border-zinc-600">▶</button>
               </div>
-
-              <div id="seqDetailEventsList" class="flex-1 overflow-y-auto flex flex-col gap-1.5 my-2 pr-1 min-h-0">
-                <!-- Populated by JS: independent events for this step -->
-              </div>
-
-              <div class="pt-1.5 border-t border-zinc-800 flex items-center justify-between text-[9px] text-zinc-400 shrink-0">
-                <span>PITCH · OFFSET (+0–99%) · DURATION (STEPS) · DEL SINGLE EVENT</span>
-                <span id="seqDetailCountLabel" class="text-amber-300 font-bold">0 EVENTS</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Compact In-Deck Overlay: Copy Entire Scene (all 7 tracks + notes + X/Y auto) -->
-          <div id="seqCopySceneOverlay" class="hidden absolute inset-0 z-30 bg-black/85 rounded-xl flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="copySceneTitle">
-            <div class="w-full max-w-md bg-[#1a1c20] border-2 border-[#2f80ed] rounded-2xl p-3.5 shadow-2xl font-mono-tech text-[#f5f2e9] flex flex-col gap-2.5">
-              <div class="flex items-center justify-between gap-2 pb-2 border-b border-zinc-700">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="w-2.5 h-2.5 rounded-full bg-[#2f80ed] shrink-0"></span>
-                  <span id="copySceneTitle" class="text-xs font-extrabold tracking-wider text-white truncate">COPY ENTIRE SCENE</span>
-                </div>
-                <button id="btnCopySceneClose" type="button" aria-label="Close Copy Scene" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-2 py-0.5 rounded text-xs font-bold cursor-pointer border border-zinc-600">
-                  ✕
+              <div class="flex items-center gap-1.5">
+                <button id="btnSeqQuickAdd" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer">
+                  + ADD EVENT
+                </button>
+                <button id="btnSeqOpenDetail" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-amber-400/50 px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer">
+                  EDIT NOTES
                 </button>
               </div>
+            </div>
 
-              <div id="copySceneSourceLabel" class="text-[11px] text-zinc-300">
-                SOURCE: <strong class="text-amber-300">SCN 01</strong> (ALL 7 TRACKS · NOTES · X/Y AUTO)
+            <!-- Dock State 2: Compact Note Detail Editor (Full event list shown on Left Display) -->
+            <div id="seqDockDetail" class="hidden flex-col gap-1.5">
+              <!-- Row 1: Event Selector Tabs + Add / Audition / Delete / Done -->
+              <div class="flex items-center justify-between gap-1.5 pb-1.5 border-b border-zinc-800">
+                <div class="flex items-center gap-1 min-w-0 flex-1 flex-wrap" id="seqDetailEventTabs">
+                  <!-- Populated by JS: EV #1, EV #2, ... -->
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button id="btnSeqDetailAddEvent" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white px-2 py-1 rounded text-[10px] font-extrabold cursor-pointer">+ EV</button>
+                  <button id="btnSeqDetailAudition" type="button" title="Audition selected event" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white px-2 py-1 rounded text-[10px] font-extrabold cursor-pointer">▶</button>
+                  <button id="btnSeqDetailDelete" type="button" title="Delete selected event only" class="hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white px-2 py-1 rounded text-[10px] font-extrabold cursor-pointer">DEL</button>
+                  <button id="btnSeqDetailClose" type="button" aria-label="Close Note Detail" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 px-2 py-1 rounded text-[10px] font-extrabold cursor-pointer">DONE</button>
+                </div>
               </div>
 
-              <div class="flex items-center justify-between gap-2 bg-black/50 p-2 rounded-xl border border-zinc-700">
-                <span class="text-[10px] text-zinc-400 font-bold">DESTINATION:</span>
+              <!-- Row 2: Selected Event Pitches -->
+              <div id="seqDetailPitchRow" class="flex flex-wrap items-center gap-1 min-h-[26px]">
+                <!-- Populated by JS: pitch chips [- C4 + x] and +NOTE -->
+              </div>
+
+              <!-- Row 3: Microtiming Offset & Duration Controls -->
+              <div id="seqDetailTimingRow" class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-800 text-[10px]">
+                <div class="flex items-center gap-1">
+                  <span class="text-zinc-400">OFFSET</span>
+                  <button id="btnSeqOffMinus" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-2 py-0.5 rounded font-bold cursor-pointer">−5%</button>
+                  <span id="seqDetailOffVal" class="text-cyan-300 font-extrabold w-10 text-center tabular-nums">+0%</span>
+                  <button id="btnSeqOffPlus" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-2 py-0.5 rounded font-bold cursor-pointer">+5%</button>
+                </div>
+
+                <div class="flex items-center gap-1">
+                  <span class="text-zinc-400">LEN</span>
+                  <button id="btnSeqLenMinus" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-2 py-0.5 rounded font-bold cursor-pointer">−</button>
+                  <span id="seqDetailLenVal" class="text-amber-300 font-extrabold w-12 text-center tabular-nums">1.00st</span>
+                  <button id="btnSeqLenPlus" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-2 py-0.5 rounded font-bold cursor-pointer">+</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Dock State 3: Copy Entire Scene Controls (Source/Dest Preview & Overwrite Warning on Left Display) -->
+            <div id="seqDockCopy" class="hidden flex-col gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span id="copyDockSourceTag" class="text-[11px] font-extrabold text-cyan-300">COPY SCN 01 → DEST:</span>
                 <div class="flex items-center gap-1.5">
-                  <button id="copyDestPrev" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2 py-1 rounded text-xs font-bold cursor-pointer">◀</button>
+                  <button id="copyDestPrev" type="button" aria-label="Previous destination scene" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2.5 py-1 rounded text-xs font-bold cursor-pointer">◀</button>
                   <select id="copyDestSelect" aria-label="Copy destination scene" class="bg-[#2f80ed] text-white font-mono-tech font-extrabold text-xs px-2 py-1 rounded border border-blue-300/40 cursor-pointer focus:outline-none">
                     <!-- Populated by JS: SCN 01..64 -->
                   </select>
-                  <button id="copyDestNext" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2 py-1 rounded text-xs font-bold cursor-pointer">▶</button>
-                  <button id="copyDestPlus8" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-cyan-300 px-1.5 py-1 rounded text-[10px] font-bold cursor-pointer border border-zinc-700">+8</button>
+                  <button id="copyDestNext" type="button" aria-label="Next destination scene" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2.5 py-1 rounded text-xs font-bold cursor-pointer">▶</button>
+                  <button id="copyDestPlus8" type="button" aria-label="Jump destination scene +8" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-cyan-300 px-2 py-1 rounded text-[10px] font-bold cursor-pointer border border-zinc-700">+8</button>
                 </div>
               </div>
-
-              <div id="copySceneStatusBanner" class="text-[10px] px-2.5 py-2 rounded-xl border bg-emerald-950/60 border-emerald-500/50 text-emerald-300 font-bold">
-                DESTINATION SCN 02 IS EMPTY · SAFE TO COPY
-              </div>
-
-              <div class="grid grid-cols-2 gap-2.5 pt-1">
-                <button id="btnCopySceneConfirm" type="button" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-2 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer">
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btnCopySceneConfirm" type="button" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-1.5 px-3 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer">
                   COPY TO SCN 02
                 </button>
-                <button id="btnCopySceneCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 py-2 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer">
+                <button id="btnCopySceneCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 py-1.5 px-3 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer">
                   CANCEL
                 </button>
               </div>
             </div>
+
           </div>
         </div>
 
         <!-- =================================================================
              MODE 04: MUTATE (CONFIGURE X/Y JOYSTICK TARGETS & AUTOMATION)
+             Left display shows 2D live X/Y radar, targets & 16-step auto map.
              ================================================================= -->
-        <div id="deck-MUTATE" class="deck-panel hidden flex-1 flex-col justify-between min-h-0">
-          <div class="flex items-center justify-between gap-2 mb-2">
+        <div id="deck-MUTATE" class="deck-panel hidden flex-1 flex-col justify-between min-h-0 gap-2">
+          <div class="flex items-center justify-between gap-2 shrink-0">
             <div class="font-mono-tech text-xs">
               <span class="text-amber-300 font-bold">ANALOG STICK ROUTING</span>
               <span class="font-jp text-[10px] text-zinc-400 ml-1">ミューテーター設定</span>
             </div>
-            <button id="btnMutateClearAuto" class="hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white text-[11px] font-mono-tech font-bold px-3 py-1 rounded-lg cursor-pointer">
-              ✕ CLR AUTO (TRK/SCN)
-            </button>
+            <div class="flex items-center gap-1.5">
+              <button id="btnMutateCenter" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-[10px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-pointer">
+                CENTER X/Y
+              </button>
+              <button id="btnMutateClearAuto" type="button" class="hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white text-[10px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-pointer">
+                ✕ CLR AUTO (TRK/SCN)
+              </button>
+            </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 my-auto">
+          <div class="grid grid-cols-2 gap-3 my-auto">
             <!-- X-Axis Target Selector -->
             <div class="bg-[#16181c] p-3 rounded-xl border border-zinc-700">
               <div class="text-[10px] font-mono-tech text-cyan-300 font-bold mb-2">X-AXIS TARGET (HORIZONTAL)</div>
-              <div class="flex flex-col gap-1.5" id="xTargetGroup">
-                <button data-x-target="FILTER CUTOFF" class="x-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">FILTER CUTOFF</button>
-                <button data-x-target="BITCRUSH" class="x-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">BITCRUSH</button>
-                <button data-x-target="PITCH WARP" class="x-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">PITCH WARP</button>
+              <div class="flex flex-col gap-2" id="xTargetGroup">
+                <button type="button" data-x-target="FILTER CUTOFF" class="x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">FILTER CUTOFF</button>
+                <button type="button" data-x-target="BITCRUSH" class="x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">BITCRUSH</button>
+                <button type="button" data-x-target="PITCH WARP" class="x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">PITCH WARP</button>
               </div>
             </div>
 
             <!-- Y-Axis Target Selector -->
             <div class="bg-[#16181c] p-3 rounded-xl border border-zinc-700">
               <div class="text-[10px] font-mono-tech text-amber-300 font-bold mb-2">Y-AXIS TARGET (VERTICAL)</div>
-              <div class="flex flex-col gap-1.5" id="yTargetGroup">
-                <button data-y-target="RESONANCE" class="y-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">RESONANCE</button>
-                <button data-y-target="STUTTER" class="y-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">STUTTER</button>
-                <button data-y-target="DELAY / SPACE" class="y-target-btn hw-btn text-left px-2.5 py-1.5 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">DELAY / SPACE</button>
+              <div class="flex flex-col gap-2" id="yTargetGroup">
+                <button type="button" data-y-target="RESONANCE" class="y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">RESONANCE</button>
+                <button type="button" data-y-target="STUTTER" class="y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">STUTTER</button>
+                <button type="button" data-y-target="DELAY / SPACE" class="y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">DELAY / SPACE</button>
               </div>
             </div>
           </div>
 
-          <div class="mt-2 pt-1.5 border-t border-zinc-800 flex items-center justify-between text-[10px] font-mono-tech text-zinc-400">
-            <span>MOVE BOTTOM-LEFT STICK DURING <strong class="text-red-400">PLAY + REC</strong> TO RECORD MOTION</span>
+          <div class="pt-1.5 border-t border-zinc-800 flex items-center justify-between text-[10px] font-mono-tech text-zinc-400 shrink-0">
+            <span>USE X/Y STICK BELOW DURING <strong class="text-red-400">PLAY + REC</strong> TO RECORD MOTION</span>
             <span id="autoStepCountLabel" class="text-emerald-400 font-bold">AUTO STEPS: 0/16</span>
           </div>
         </div>
 
       </section>
-    </main>
 
-    <!-- =====================================================================
-         3. PERSISTENT BOTTOM PERFORMANCE BAR:
-            LEFT: ALWAYS-VISIBLE RED PS1 X/Y JOYSTICK
-            CENTER: 7 TRACK SELECTORS (TRK 1–7)
-            RIGHT: TRANSPORT (PLAY, STOP, LIVE REC) + CLR AUTO
-         ===================================================================== -->
-    <footer class="grid grid-cols-12 gap-3 items-stretch">
+      <!-- 3. RIGHT PERSISTENT PERFORMANCE CONSOLE:
+              INNER-RIGHT: PERSISTENT RED X/Y JOYSTICK + SPRING/HOLD
+              OUTER-RIGHT: 7-TRACK SELECTOR (T1-T7) + TRANSPORT (PLAY/STOP/REC) -->
+      <footer class="flex items-stretch gap-2.5 shrink-0">
 
-      <!-- LEFT (4 Cols): Always-Visible Red PS1/Retro Analog X/Y Joystick -->
-      <div class="col-span-12 md:col-span-4 charcoal-bay rounded-2xl px-3 py-2 flex items-center justify-between gap-3 text-white">
-        <div class="flex items-center gap-3">
+        <!-- Persistent Red PS1/Retro Analog X/Y Joystick (Relocated to Right Control Surface) -->
+        <div class="charcoal-bay rounded-2xl px-2.5 py-2 flex flex-col items-center justify-between gap-1 text-white w-[138px] shrink-0">
+          <div class="w-full flex items-center justify-between font-mono-tech">
+            <span class="text-[9px] font-extrabold text-zinc-200 tracking-wider">MUTATE X/Y</span>
+            <span class="font-jp text-[8px] text-amber-300">操作</span>
+          </div>
+
           <!-- Joystick Gimbal Well -->
           <div id="joystickRing" class="p-1 rounded-full border-2 border-zinc-600 transition-colors">
-            <div id="joystickWell" class="joystick-well w-16 h-16 sm:w-18 sm:h-18 rounded-full relative flex items-center justify-center cursor-grab active:cursor-grabbing">
-              <!-- Crosshair lines -->
+            <div id="joystickWell" role="slider" aria-label="Mutate X/Y Joystick" class="joystick-well w-[68px] h-[68px] rounded-full relative flex items-center justify-center cursor-grab active:cursor-grabbing">
               <div class="absolute inset-x-2 h-[1px] bg-white/10 pointer-events-none"></div>
               <div class="absolute inset-y-2 w-[1px] bg-white/10 pointer-events-none"></div>
-              <!-- Red Analog Cap -->
-              <div id="joystickCap" class="joystick-stick-cap w-8 h-8 rounded-full absolute pointer-events-none flex items-center justify-center">
-                <div class="w-2.5 h-2.5 rounded-full bg-white/35 -translate-x-1 -translate-y-1"></div>
+              <div id="joystickCap" class="joystick-stick-cap w-7 h-7 rounded-full absolute pointer-events-none flex items-center justify-center">
+                <div class="w-2 h-2 rounded-full bg-white/35 -translate-x-0.5 -translate-y-0.5"></div>
               </div>
             </div>
           </div>
 
-          <div class="font-mono-tech leading-tight">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] font-extrabold text-white tracking-wider">MUTATE X/Y</span>
-              <span class="font-jp text-[9px] text-amber-300">操作</span>
+          <!-- Spring Return / Hold Toggle -->
+          <button id="btnJoyHoldToggle" type="button" title="Toggle spring-return vs hold position"
+            class="hw-btn w-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 py-1 rounded-lg font-mono-tech text-[9px] font-extrabold tracking-wider cursor-pointer border border-zinc-600">
+            SPRING
+          </button>
+        </div>
+
+        <!-- 7-Track Selector + Transport Stack (All on Right Control Surface) -->
+        <div class="flex-1 min-w-0 flex flex-col justify-between gap-2">
+
+          <!-- 7 Track Selector Buttons (TRK 1 to TRK 7) -->
+          <div class="bg-[#d8d1be] rounded-2xl px-2.5 py-1.5 border-2 border-[#b5ad96] flex flex-col justify-between">
+            <div class="flex items-center justify-between text-[9px] font-mono-tech text-[#222428] mb-1 px-0.5">
+              <span class="font-extrabold">7-TRACK SELECT <span class="font-jp text-zinc-600">トラック</span></span>
+              <span class="text-[8px] text-zinc-600">TAP ACTIVE TO MUTE</span>
             </div>
-            <div id="joyTargetSummary" class="text-[9px] text-cyan-300 mt-0.5">X:CUTOFF / Y:RES</div>
-            <div id="joyCoordsLabel" class="text-[10px] text-zinc-300 font-bold mt-0.5">X:+0.00 Y:+0.00</div>
-            <div id="joyAutoBadge" class="inline-block mt-1 px-1.5 py-0.5 rounded bg-zinc-800 text-[8px] font-bold text-zinc-400">
-              MANUAL LIVE
+            <div id="trackSelectorBar" class="grid grid-cols-7 gap-1">
+              <!-- Populated by JS: T1..T7 -->
             </div>
           </div>
-        </div>
 
-        <!-- Spring Return Toggle -->
-        <button id="btnJoyHoldToggle" title="Toggle spring-return vs hold position"
-          class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-2 py-1.5 rounded-lg font-mono-tech text-[9px] font-bold cursor-pointer border border-zinc-600 shrink-0">
-          SPRING
-        </button>
-      </div>
+          <!-- Transport Bar (PLAY, STOP, LIVE REC, Q:ON/OFF, CLR AUTO) -->
+          <div class="charcoal-bay rounded-2xl px-2.5 py-1.5 flex flex-col justify-between text-white">
+            <div class="flex items-center justify-between text-[9px] font-mono-tech mb-1 px-0.5">
+              <div class="flex items-center gap-1.5">
+                <span id="transportLed" class="w-2 h-2 rounded-full bg-zinc-700"></span>
+                <span id="transportStatusLabel" class="font-bold text-zinc-300">STOPPED</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="btnTransportQuantize" type="button" title="Toggle Live REC Quantize ON/OFF" class="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 text-[9px] font-extrabold cursor-pointer">
+                  Q:ON
+                </button>
+                <button id="btnFooterClrAuto" type="button" class="text-[9px] font-bold text-amber-300 hover:text-amber-200 underline cursor-pointer">
+                  CLR AUTO
+                </button>
+              </div>
+            </div>
 
-      <!-- CENTER (4 Cols): 7 Track Selector Buttons (TRK 1 to TRK 7) -->
-      <div class="col-span-12 md:col-span-4 bg-[#d8d1be] rounded-2xl p-2.5 border-2 border-[#b5ad96] flex flex-col justify-between">
-        <div class="flex items-center justify-between text-[10px] font-mono-tech text-[#222428] mb-1 px-0.5">
-          <span class="font-extrabold">7-TRACK SELECT <span class="font-jp text-zinc-600">トラック</span></span>
-          <span class="text-[9px] text-zinc-600">TAP ACTIVE TO MUTE</span>
-        </div>
-        <div id="trackSelectorBar" class="grid grid-cols-7 gap-1.5 flex-1">
-          <!-- Populated by JS: T1..T7 -->
-        </div>
-      </div>
-
-      <!-- RIGHT (4 Cols): Transport (PLAY, STOP, LIVE REC) + Quick CLR AUTO -->
-      <div class="col-span-12 md:col-span-4 charcoal-bay rounded-2xl p-2.5 flex flex-col justify-between text-white">
-        <div class="flex items-center justify-between text-[10px] font-mono-tech mb-1 px-0.5">
-          <div class="flex items-center gap-1.5">
-            <span id="transportLed" class="w-2 h-2 rounded-full bg-zinc-700"></span>
-            <span id="transportStatusLabel" class="font-bold text-zinc-300">STOPPED</span>
+            <div class="grid grid-cols-3 gap-2">
+              <button id="btnPlay" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-1.5 px-2 rounded-xl font-display-jp font-bold text-xs sm:text-sm tracking-wider flex items-center justify-center gap-1 cursor-pointer">
+                <span>▶</span> PLAY
+              </button>
+              <button id="btnStop" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-white py-1.5 px-2 rounded-xl font-display-jp font-bold text-xs sm:text-sm tracking-wider flex items-center justify-center gap-1 cursor-pointer">
+                <span>■</span> STOP
+              </button>
+              <button id="btnLiveRec" type="button" class="hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white py-1.5 px-2 rounded-xl font-display-jp font-bold text-xs sm:text-sm tracking-wider flex items-center justify-center gap-1 cursor-pointer">
+                <span class="w-2 h-2 rounded-full bg-white"></span> REC
+              </button>
+            </div>
           </div>
-          <div class="flex items-center gap-2">
-            <button id="btnTransportQuantize" type="button" title="Toggle Live REC Quantize ON/OFF" class="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 text-[9px] font-extrabold cursor-pointer">
-              Q:ON
-            </button>
-            <button id="btnFooterClrAuto" class="text-[9px] font-bold text-amber-300 hover:text-amber-200 underline cursor-pointer">
-              CLR AUTO
-            </button>
-          </div>
+
         </div>
 
-        <div class="grid grid-cols-3 gap-2">
-          <button id="btnPlay" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-2 px-2 rounded-xl font-display-jp font-bold text-xs sm:text-sm tracking-wider flex items-center justify-center gap-1 cursor-pointer">
-            <span>▶</span> PLAY
-          </button>
-          <button id="btnStop" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-white py-2 px-2 rounded-xl font-display-jp font-bold text-xs sm:text-sm tracking-wider flex items-center justify-center gap-1 cursor-pointer">
-            <span>■</span> STOP
-          </button>
-          <button id="btnLiveRec" class="hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white py-2 px-2 rounded-xl font-display-jp font-bold text-xs sm:text-sm tracking-wider flex items-center justify-center gap-1 cursor-pointer">
-            <span class="w-2 h-2 rounded-full bg-white"></span> REC
-          </button>
-        </div>
-      </div>
+      </footer>
 
-    </footer>
+    </main>
+
   </div>
 
   <script type="module" src="./js/app.js"></script>

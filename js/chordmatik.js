@@ -20,7 +20,7 @@ import {
   createModifierController
 } from './chordmatik-theory.js';
 import { playClick, sampleVoiceEngine } from './audio.js';
-import { updateAllHUD, showChordCallout } from './display.js';
+import { updateAllHUD, showChordCallout, syncLiveChordVoicing, syncLiveStrumReadout } from './display.js';
 import { renderSequencerGrid, recordLiveNoteOn, recordLiveNoteOff } from './sequencer.js';
 
 // Active pointer and keyboard ownership maps (ensures clean Gate release across track switches)
@@ -285,6 +285,7 @@ export function triggerChordMatiKPad(degreeIdx, el = null, { pointerId = null, i
     voicingEl.textContent = `VOICING: ${triggerData.calloutLabel}`;
   }
   showChordCallout(calloutText);
+  syncLiveChordVoicing(triggerData.calloutLabel);
 
   // PR05 Live Overdub: records one event per pad trigger with exact absolute MIDI pitches
   // (never duplicates STRUM/arp internal notes; unaffected by subsequent KEY/SCALE changes).
@@ -510,6 +511,7 @@ export function initChordMatiK() {
       if (lbl && (!trk || trk.voiceMode !== 'MONO')) {
         lbl.textContent = `${state.chordmatik.strumMs}ms`;
       }
+      syncLiveStrumReadout(state.chordmatik.strumMs);
     });
   }
 

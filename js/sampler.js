@@ -1,9 +1,10 @@
 /**
  * MiniMatik — Mode 01 Sampler UI & PR02 Real Soundbank Integration
  *
- * Integrates PR02 soundbank-state, sample-decoder, sample-recorder, and
- * sample-preview modules for real file import, microphone capture, Web Audio
- * preview, hybrid/manual track assignment, and confirmed slot clearing.
+ * Right Control Surface owns all 19 slot pads and shallow contextual action
+ * strips (Record/Stop, Import, Preview/Stop, Assign T1-T7, Clear Confirm/Cancel).
+ * Left Display (via display.js) shows slot metadata, waveform, recording timer,
+ * decoding status, track assignment map, destructive warnings, and feedback.
  */
 import { state, getLoadedCount } from './state.js';
 import {
@@ -19,18 +20,32 @@ import { decodeFile, decodeRecordedBlob } from './sample-decoder.js';
 import { checkRecordingSupport, createRecorderController } from './sample-recorder.js';
 import { createSamplePreviewPlayer } from './sample-preview.js';
 import { audioCtxManager, sampleVoiceEngine } from './audio.js';
-import { updateAllHUD } from './display.js';
+import { updateAllHUD, syncLeftRecordTimer } from './display.js';
 
 let onTracksChangedCallback = () => {};
 let importCancelFallbackTimer = null;
 
-function formatRecordTimer(ms) {
-  const clamped = Math.max(0, ms);
-  const totalSec = clamped / 1000;
-  const mins = Math.floor(totalSec / 60);
-  const secs = Math.floor(totalSec % 60);
-  const tenths = Math.floor((clamped % 1000) / 100);
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+const STRIP_IDS = [
+  'samplerStripIdle',
+  'samplerStripAcquire',
+  'samplerStripRecord',
+  'samplerStripAssign',
+  'samplerStripClear',
+  'samplerStripDecoding'
+];
+
+function showContextStrip(activeId) {
+  STRIP_IDS.forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (id === activeId) {
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+    } else {
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+  });
 }
 
 const samplePreview = createSamplePreviewPlayer(audioCtxManager, {
@@ -44,15 +59,12 @@ const samplePreview = createSamplePreviewPlayer(audioCtxManager, {
 const sampleRecorder = createRecorderController({
   onStateChange: (recStatus) => {
     state.samplerUI.recordStatus = recStatus;
-    updateRecordingOverlayState();
+    updateRecordingStripState();
     updateAllHUD();
   },
   onTick: (elapsedMs) => {
     state.samplerUI.recordElapsedMs = elapsedMs;
-    const timerEl = document.getElementById('recordTimerDisplay');
-    if (timerEl) {
-      timerEl.textContent = formatRecordTimer(elapsedMs);
-    }
+    syncLeftRecordTimer(elapsedMs);
   }
 });
 
@@ -72,18 +84,7 @@ export function cleanupSamplerResources() {
 export function setSamplerFeedback(message, tone = 'neutral') {
   state.samplerUI.feedbackText = message;
   state.samplerUI.feedbackTone = tone;
-  const el = document.getElementById('samplerFeedbackText');
-  if (!el) return;
-  el.textContent = message;
-  el.title = message;
-
-  const toneClasses = {
-    neutral: 'truncate text-zinc-400',
-    success: 'truncate text-emerald-400 font-bold',
-    warn: 'truncate text-amber-300 font-bold',
-    error: 'truncate text-red-400 font-bold'
-  };
-  el.className = toneClasses[tone] || toneClasses.neutral;
+  updateAllHUD();
 }
 
 export function updateSamplerActionButtons() {
@@ -97,63 +98,65 @@ export function updateSamplerActionButtons() {
   const btnAssign = document.getElementById('btnAssignSlot');
   const btnClear = document.getElementById('btnClearSlot');
 
-  if (isLoaded) {
-    btnAcquire.classList.add('hidden');
-  } else {
-    btnAcquire.classList.remove('hidden');
-    btnAcquire.disabled = busy;
+  if (btnAcquire) {
+    if (isLoaded) {
+      btnAcquire.classList.add('hidden');
+    } else {
+      btnAcquire.classList.remove('hidden');
+      btnAcquire.disabled = busy;
+    }
   }
 
-  btnPreview.disabled = !isLoaded || busy;
-  if (isLoaded && !busy) {
-    if (isPreviewingSel) {
-      btnPreview.textContent = '■ STOP';
-      btnPreview.className = 'hw-btn bg-amber-400 hover:bg-amber-300 text-black text-[11px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-pointer';
+  if (btnPreview) {
+    btnPreview.disabled = !isLoaded || busy;
+    if (isLoaded && !busy) {
+      if (isPreviewingSel) {
+        btnPreview.textContent = '■ STOP';
+        btnPreview.className = 'hw-btn bg-amber-400 hover:bg-amber-300 text-black text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer';
+      } else {
+        btnPreview.textContent = '▶ PREVIEW';
+        btnPreview.className = 'hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer';
+      }
     } else {
       btnPreview.textContent = '▶ PREVIEW';
-      btnPreview.className = 'hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white text-[11px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-pointer';
+      btnPreview.className = 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-not-allowed';
     }
-  } else {
-    btnPreview.textContent = '▶ PREVIEW';
-    btnPreview.className = 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-not-allowed';
   }
 
-  btnAssign.disabled = !isLoaded || busy;
-  btnAssign.className = (isLoaded && !busy)
-    ? 'hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white text-[11px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-pointer'
-    : 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-not-allowed';
+  if (btnAssign) {
+    btnAssign.disabled = !isLoaded || busy;
+    btnAssign.className = (isLoaded && !busy)
+      ? 'hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer'
+      : 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-not-allowed';
+  }
 
-  btnClear.disabled = !isLoaded || busy;
-  btnClear.className = (isLoaded && !busy)
-    ? 'hw-btn bg-zinc-700 hover:bg-[#d93829] text-zinc-100 text-[11px] font-mono-tech font-bold px-2 py-1 rounded-lg cursor-pointer'
-    : 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-mono-tech font-bold px-2 py-1 rounded-lg cursor-not-allowed';
+  if (btnClear) {
+    btnClear.disabled = !isLoaded || busy;
+    btnClear.className = (isLoaded && !busy)
+      ? 'hw-btn bg-zinc-700 hover:bg-[#d93829] text-zinc-100 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer'
+      : 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-not-allowed';
+  }
 }
 
 export function renderSoundbankGrid() {
   const grid = document.getElementById('soundbankGrid');
+  if (!grid) return;
   grid.innerHTML = '';
 
-  const loadedCount = getLoadedCount();
   const sel = state.soundbank[state.selectedSlot];
-  document.getElementById('samplerSlotId').textContent = formatSlotNumber(state.selectedSlot);
+  const slotIdEl = document.getElementById('samplerSlotId');
+  if (slotIdEl) slotIdEl.textContent = formatSlotNumber(state.selectedSlot);
 
-  const slotStateEl = document.getElementById('samplerSlotState');
-  if (sel.loaded && sel.buffer) {
-    const durStr = formatDuration(sel.duration);
-    const srcTag = sel.sourceType === 'record' ? 'MIC' : 'FILE';
-    const assignedTracks = getTracksForSlot(state.tracks, state.selectedSlot);
-    const trkSuffix = assignedTracks.length > 0
-      ? ` → ${assignedTracks.map(t => `T${t + 1}`).join(',')}`
-      : '';
-    slotStateEl.textContent = `${sel.name} (${durStr} · ${srcTag}${trkSuffix})`;
-    slotStateEl.className = 'text-emerald-400 font-bold truncate';
-  } else {
-    slotStateEl.textContent = `EMPTY (${String(loadedCount).padStart(2, '0')}/19)`;
-    slotStateEl.className = 'text-zinc-400 truncate';
+  const slotBadge = document.getElementById('samplerSlotBadge');
+  if (slotBadge) {
+    if (sel && sel.loaded && sel.buffer) {
+      slotBadge.textContent = sel.name;
+      slotBadge.className = 'text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 font-bold truncate max-w-[140px]';
+    } else {
+      slotBadge.textContent = 'EMPTY';
+      slotBadge.className = 'text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 font-bold';
+    }
   }
-
-  document.getElementById('ramUsageText').textContent =
-    `SOUNDBANK: ${String(loadedCount).padStart(2, '0')}/19`;
 
   updateSamplerActionButtons();
 
@@ -171,7 +174,7 @@ export function renderSoundbankGrid() {
       ? `Slot ${slotNum}: ${slot.name}`
       : `Slot ${slotNum}: Empty`);
 
-    pad.className = `hw-btn p-1.5 rounded-xl font-mono-tech text-left flex flex-col justify-between h-12 sm:h-13 cursor-pointer border ${
+    pad.className = `hw-btn p-1.5 rounded-xl font-mono-tech text-left flex flex-col justify-between h-14 sm:h-16 cursor-pointer border ${
       isPreviewing
         ? 'ring-2 ring-emerald-400 border-emerald-300 bg-zinc-700'
         : (isSel
@@ -183,7 +186,7 @@ export function renderSoundbankGrid() {
     topRow.className = 'flex items-center justify-between w-full gap-1';
 
     const numSpan = document.createElement('span');
-    numSpan.className = `text-[10px] font-extrabold ${slot.loaded ? 'text-white' : 'text-zinc-500'}`;
+    numSpan.className = `text-[11px] font-extrabold ${slot.loaded ? 'text-white' : 'text-zinc-500'}`;
     numSpan.textContent = slotNum;
     topRow.appendChild(numSpan);
 
@@ -225,16 +228,17 @@ export function renderSoundbankGrid() {
       state.selectedSlot = idx;
       if (!slot.loaded) {
         renderSoundbankGrid();
-        updateAllHUD();
         openSamplerOverlay('acquire', idx);
         return;
       }
 
+      // Selecting a loaded slot exits any prior contextual strip cleanly
+      if (state.samplerUI.overlayMode) {
+        closeSamplerOverlay();
+      }
       // Selecting a loaded slot does NOT overwrite track routing or play fake oscillator audio.
-      setSamplerFeedback(
-        `Selected S${slotNum} "${slot.name}" (${formatDuration(slot.duration)}) — tap PREVIEW, ASSIGN, or CLR.`,
-        'neutral'
-      );
+      state.samplerUI.feedbackText = `Selected S${slotNum} "${slot.name}" (${formatDuration(slot.duration)}) — tap PREVIEW, ASSIGN, or CLR.`;
+      state.samplerUI.feedbackTone = 'neutral';
       renderSoundbankGrid();
       updateAllHUD();
     });
@@ -244,55 +248,41 @@ export function renderSoundbankGrid() {
 }
 
 export function updateAcquireRoutingHint() {
-  const hintEl = document.getElementById('acquireRoutingHint');
-  if (!hintEl) return;
-  const activeTrk = state.tracks[state.activeTrack];
-  if (activeTrk.assignedSlot === null) {
-    hintEl.textContent = `Active track T${activeTrk.id} is empty — new sample will auto-assign to T${activeTrk.id}.`;
-  } else {
-    const existingCode = `S${formatSlotNumber(activeTrk.assignedSlot)}`;
-    hintEl.textContent = `Active track T${activeTrk.id} already uses ${existingCode} — routing will be preserved until ASSIGN.`;
-  }
+  // Routing preview is rendered live on the LEFT DISPLAY via updateAllHUD()
+  updateAllHUD();
 }
 
-function updateRecordingOverlayState() {
+function updateRecordingStripState() {
   const status = state.samplerUI.recordStatus;
-  const led = document.getElementById('samplerOverlayLed');
-  const statusText = document.getElementById('recordStatusText');
-  const statusSub = document.getElementById('recordStatusSub');
+  const led = document.getElementById('samplerRecordLed');
+  const tag = document.getElementById('samplerRecordTag');
   const stopBtn = document.getElementById('btnRecordStop');
   const cancelBtn = document.getElementById('btnRecordCancel');
-  const closeBtn = document.getElementById('samplerOverlayCloseBtn');
+  if (state.samplerUI.overlayMode !== 'record' || !led || !tag || !stopBtn || !cancelBtn) return;
 
-  if (state.samplerUI.overlayMode !== 'record') return;
+  const slotNum = formatSlotNumber(state.samplerUI.targetSlot);
 
   if (status === 'requesting') {
     led.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0';
-    statusText.textContent = 'REQUESTING MICROPHONE...';
-    statusText.className = 'text-xs font-extrabold text-amber-300 tracking-wider';
-    statusSub.textContent = 'Allow microphone access when prompted';
+    tag.textContent = `MIC S${slotNum}: REQUESTING`;
+    tag.className = 'text-xs font-extrabold text-amber-300 truncate';
     stopBtn.disabled = true;
-    stopBtn.className = 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 py-2.5 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-not-allowed';
+    stopBtn.className = 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 py-1.5 px-4 rounded-lg text-xs font-extrabold tracking-wider cursor-not-allowed';
     cancelBtn.disabled = false;
-    closeBtn.classList.add('hidden');
   } else if (status === 'recording') {
     led.className = 'w-2.5 h-2.5 rounded-full bg-red-500 rec-blink shrink-0';
-    statusText.textContent = '● RECORDING LIVE';
-    statusText.className = 'text-xs font-extrabold text-red-400 tracking-wider';
-    statusSub.textContent = 'Tap Stop to finish and decode capture';
+    tag.textContent = `● REC S${slotNum}`;
+    tag.className = 'text-xs font-extrabold text-red-400 truncate';
     stopBtn.disabled = false;
-    stopBtn.className = 'hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-2.5 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer';
+    stopBtn.className = 'hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-1.5 px-4 rounded-lg text-xs font-extrabold tracking-wider cursor-pointer';
     cancelBtn.disabled = false;
-    closeBtn.classList.add('hidden');
   } else if (status === 'stopping') {
     led.className = 'w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0';
-    statusText.textContent = 'STOPPING CAPTURE...';
-    statusText.className = 'text-xs font-extrabold text-cyan-300 tracking-wider';
-    statusSub.textContent = 'Releasing microphone and decoding audio';
+    tag.textContent = `STOPPING S${slotNum}...`;
+    tag.className = 'text-xs font-extrabold text-cyan-300 truncate';
     stopBtn.disabled = true;
-    stopBtn.className = 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 py-2.5 px-3 rounded-xl text-xs font-extrabold tracking-wider cursor-not-allowed';
+    stopBtn.className = 'hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 py-1.5 px-4 rounded-lg text-xs font-extrabold tracking-wider cursor-not-allowed';
     cancelBtn.disabled = true;
-    closeBtn.classList.add('hidden');
   }
 }
 
@@ -300,129 +290,91 @@ export function openSamplerOverlay(mode, slotIdx) {
   state.samplerUI.overlayMode = mode;
   state.samplerUI.targetSlot = slotIdx;
 
-  const overlay = document.getElementById('samplerOverlay');
-  const titleEl = document.getElementById('samplerOverlayTitle');
-  const ledEl = document.getElementById('samplerOverlayLed');
-  const closeBtn = document.getElementById('samplerOverlayCloseBtn');
-
-  const views = ['overlayViewAcquire', 'overlayViewRecord', 'overlayViewAssign', 'overlayViewClear', 'overlayViewDecoding'];
-  views.forEach(id => {
-    const el = document.getElementById(id);
-    el.classList.add('hidden');
-    el.classList.remove('flex');
-  });
-
   const slotNum = formatSlotNumber(slotIdx);
   const slot = state.soundbank[slotIdx];
 
-  overlay.classList.remove('hidden');
-
   if (mode === 'acquire') {
-    titleEl.textContent = `SLOT ${slotNum} // EMPTY`;
-    ledEl.className = 'w-2.5 h-2.5 rounded-full bg-amber-300 shrink-0';
-    closeBtn.classList.remove('hidden');
-    document.getElementById('acquireSubtitle').textContent = `Add a real sample into Slot ${slotNum}:`;
-    updateAcquireRoutingHint();
-    const v = document.getElementById('overlayViewAcquire');
-    v.classList.remove('hidden');
-    v.classList.add('flex');
+    const tag = document.getElementById('samplerAcquireTag');
+    if (tag) tag.textContent = `SLOT ${slotNum}:`;
+    showContextStrip('samplerStripAcquire');
   } else if (mode === 'record') {
-    titleEl.textContent = `MIC CAPTURE // SLOT ${slotNum}`;
-    closeBtn.classList.add('hidden');
-    document.getElementById('recordTimerDisplay').textContent = '00:00.0';
-    const v = document.getElementById('overlayViewRecord');
-    v.classList.remove('hidden');
-    v.classList.add('flex');
-    updateRecordingOverlayState();
+    state.samplerUI.recordElapsedMs = 0;
+    showContextStrip('samplerStripRecord');
+    updateRecordingStripState();
   } else if (mode === 'assign') {
-    titleEl.textContent = `ASSIGN S${slotNum} → TRACK`;
-    ledEl.className = 'w-2.5 h-2.5 rounded-full bg-[#2f80ed] shrink-0';
-    closeBtn.classList.remove('hidden');
-    document.getElementById('assignSubtitle').textContent = `Route "${slot.name}" to track T1–T7:`;
+    const tag = document.getElementById('samplerAssignTag');
+    if (tag) tag.textContent = `S${slotNum}→`;
 
     const trackGrid = document.getElementById('assignTrackGrid');
-    trackGrid.innerHTML = '';
-    state.tracks.forEach((trk, trkIdx) => {
-      const isAlreadyHere = trk.assignedSlot === slotIdx;
-      const hasOther = trk.assignedSlot !== null && trk.assignedSlot !== slotIdx;
-      const currentCode = trk.assignedSlot !== null
-        ? `S${formatSlotNumber(trk.assignedSlot)}`
-        : '--';
+    if (trackGrid) {
+      trackGrid.innerHTML = '';
+      state.tracks.forEach((trk, trkIdx) => {
+        const isAlreadyHere = trk.assignedSlot === slotIdx;
+        const hasOther = trk.assignedSlot !== null && trk.assignedSlot !== slotIdx;
+        const currentCode = trk.assignedSlot !== null
+          ? `S${formatSlotNumber(trk.assignedSlot)}`
+          : '--';
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.assignTrack = String(trkIdx);
-      btn.className = `hw-btn py-2 px-1 rounded-xl font-mono-tech flex flex-col items-center justify-center cursor-pointer border ${
-        isAlreadyHere
-          ? 'bg-[#27ae60] text-white border-emerald-300'
-          : (hasOther
-            ? 'bg-zinc-800 hover:bg-[#2f80ed] text-white border-amber-400/60'
-            : 'bg-zinc-800 hover:bg-[#2f80ed] text-white border-zinc-600')
-      } ${trkIdx === state.activeTrack ? 'ring-1 ring-amber-300' : ''}`;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.assignTrack = String(trkIdx);
+        btn.className = `hw-btn py-1 px-0.5 rounded-lg font-mono-tech flex flex-col items-center justify-center cursor-pointer border ${
+          isAlreadyHere
+            ? 'bg-[#27ae60] text-white border-emerald-300'
+            : (hasOther
+              ? 'bg-zinc-800 hover:bg-[#2f80ed] text-white border-amber-400/60'
+              : 'bg-zinc-800 hover:bg-[#2f80ed] text-white border-zinc-600')
+        } ${trkIdx === state.activeTrack ? 'ring-1 ring-amber-300' : ''}`;
 
-      const tLabel = document.createElement('span');
-      tLabel.className = 'text-xs font-extrabold';
-      tLabel.textContent = `T${trk.id}`;
-      const sLabel = document.createElement('span');
-      sLabel.className = `text-[9px] font-bold mt-0.5 ${isAlreadyHere ? 'text-emerald-100' : (hasOther ? 'text-amber-300' : 'text-zinc-400')}`;
-      sLabel.textContent = currentCode;
+        const tLabel = document.createElement('span');
+        tLabel.className = 'text-[10px] font-extrabold leading-tight';
+        tLabel.textContent = `T${trk.id}`;
+        const sLabel = document.createElement('span');
+        sLabel.className = `text-[8px] font-bold leading-tight ${isAlreadyHere ? 'text-emerald-100' : (hasOther ? 'text-amber-300' : 'text-zinc-400')}`;
+        sLabel.textContent = currentCode;
 
-      btn.appendChild(tLabel);
-      btn.appendChild(sLabel);
+        btn.appendChild(tLabel);
+        btn.appendChild(sLabel);
 
-      btn.addEventListener('click', () => {
-        const res = assignSlotToTrack(state.soundbank, state.tracks, slotIdx, trkIdx);
-        closeSamplerOverlay();
-        if (res.assigned) {
-          if (res.replaced) {
-            sampleVoiceEngine.stopTrack(trkIdx);
+        btn.addEventListener('click', () => {
+          const res = assignSlotToTrack(state.soundbank, state.tracks, slotIdx, trkIdx);
+          closeSamplerOverlay();
+          if (res.assigned) {
+            if (res.replaced) {
+              sampleVoiceEngine.stopTrack(trkIdx);
+            }
+            const msg = res.replaced
+              ? `Assigned S${slotNum} "${slot.name}" → T${trk.id} (replaced S${formatSlotNumber(res.previousSlot)}).`
+              : `Assigned S${slotNum} "${slot.name}" → T${trk.id}.`;
+            state.samplerUI.feedbackText = msg;
+            state.samplerUI.feedbackTone = 'success';
+            renderSoundbankGrid();
+            onTracksChangedCallback();
+            updateAllHUD();
           }
-          const msg = res.replaced
-            ? `Assigned S${slotNum} "${slot.name}" → T${trk.id} (replaced S${formatSlotNumber(res.previousSlot)}).`
-            : `Assigned S${slotNum} "${slot.name}" → T${trk.id}.`;
-          setSamplerFeedback(msg, 'success');
-          renderSoundbankGrid();
-          onTracksChangedCallback();
-          updateAllHUD();
-        }
+        });
+
+        trackGrid.appendChild(btn);
       });
-
-      trackGrid.appendChild(btn);
-    });
-
-    const v = document.getElementById('overlayViewAssign');
-    v.classList.remove('hidden');
-    v.classList.add('flex');
+    }
+    showContextStrip('samplerStripAssign');
   } else if (mode === 'clear') {
-    titleEl.textContent = `CLEAR SLOT ${slotNum}?`;
-    ledEl.className = 'w-2.5 h-2.5 rounded-full bg-[#d93829] shrink-0';
-    closeBtn.classList.remove('hidden');
-
-    document.getElementById('clearConfirmSample').textContent =
-      `S${slotNum}: "${slot.name}" (${formatDuration(slot.duration)})`;
-
-    const refTracks = getTracksForSlot(state.tracks, slotIdx);
-    document.getElementById('clearConfirmTracks').textContent = refTracks.length > 0
-      ? `This will remove the sample and unassign: ${refTracks.map(t => `T${t + 1}`).join(', ')}.`
-      : 'This will remove the sample from the soundbank. Other slots remain intact.';
-
-    const v = document.getElementById('overlayViewClear');
-    v.classList.remove('hidden');
-    v.classList.add('flex');
+    const tag = document.getElementById('samplerClearTag');
+    if (tag) tag.textContent = `CLEAR S${slotNum}?`;
+    showContextStrip('samplerStripClear');
   } else if (mode === 'decoding') {
-    titleEl.textContent = `SLOT ${slotNum} // PROCESSING`;
-    ledEl.className = 'w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0';
-    closeBtn.classList.add('hidden');
-    const v = document.getElementById('overlayViewDecoding');
-    v.classList.remove('hidden');
-    v.classList.add('flex');
+    showContextStrip('samplerStripDecoding');
   }
+
+  updateAllHUD();
 }
 
 export function closeSamplerOverlay() {
   state.samplerUI.overlayMode = null;
-  const overlay = document.getElementById('samplerOverlay');
-  if (overlay) overlay.classList.add('hidden');
+  state.samplerUI.decodingFileName = '';
+  showContextStrip('samplerStripIdle');
+  updateSamplerActionButtons();
+  updateAllHUD();
 }
 
 function finishSampleAcquisition(slotIdx, decodedPayload, displayName) {
@@ -439,7 +391,9 @@ function finishSampleAcquisition(slotIdx, decodedPayload, displayName) {
 
   state.selectedSlot = slotIdx;
   state.visualPulse = 0.85;
-  closeSamplerOverlay();
+  state.samplerUI.overlayMode = null;
+  state.samplerUI.decodingFileName = '';
+  showContextStrip('samplerStripIdle');
 
   const slotNum = formatSlotNumber(slotIdx);
   const durStr = formatDuration(result.slot.duration);
@@ -454,10 +408,8 @@ function finishSampleAcquisition(slotIdx, decodedPayload, displayName) {
     routingNote = 'ready to preview or assign.';
   }
 
-  setSamplerFeedback(
-    `${actionVerb} "${result.slot.name}" (${durStr}) in S${slotNum} — ${routingNote}`,
-    'success'
-  );
+  state.samplerUI.feedbackText = `${actionVerb} "${result.slot.name}" (${durStr}) in S${slotNum} — ${routingNote}`;
+  state.samplerUI.feedbackTone = 'success';
 
   renderSoundbankGrid();
   onTracksChangedCallback();
@@ -467,15 +419,16 @@ function finishSampleAcquisition(slotIdx, decodedPayload, displayName) {
 async function handleSelectedImportFile(file, slotIdx) {
   const slotNum = formatSlotNumber(slotIdx);
   if (!file) {
+    state.samplerUI.feedbackText = `Import cancelled — Slot ${slotNum} unchanged.`;
+    state.samplerUI.feedbackTone = 'warn';
     closeSamplerOverlay();
-    setSamplerFeedback(`Import cancelled — Slot ${slotNum} unchanged.`, 'warn');
     renderSoundbankGrid();
     return;
   }
 
   samplePreview.stop();
   state.samplerUI.isDecoding = true;
-  document.getElementById('decodingStatusText').textContent = `DECODING "${file.name}"...`;
+  state.samplerUI.decodingFileName = file.name || 'audio file';
   openSamplerOverlay('decoding', slotIdx);
   updateSamplerActionButtons();
 
@@ -485,13 +438,12 @@ async function handleSelectedImportFile(file, slotIdx) {
     finishSampleAcquisition(slotIdx, decoded, file.name);
   } catch (err) {
     state.samplerUI.isDecoding = false;
+    state.samplerUI.feedbackText = (err && err.message)
+      ? err.message
+      : `Could not decode audio file — Slot ${slotNum} unchanged.`;
+    state.samplerUI.feedbackTone = 'error';
     closeSamplerOverlay();
-    setSamplerFeedback(
-      (err && err.message) ? err.message : `Could not decode audio file — Slot ${slotNum} unchanged.`,
-      'error'
-    );
     renderSoundbankGrid();
-    updateAllHUD();
   }
 }
 
@@ -503,10 +455,10 @@ async function startMicrophoneCapture(slotIdx) {
 
   const support = checkRecordingSupport();
   if (!support.supported) {
+    state.samplerUI.feedbackText = support.message;
+    state.samplerUI.feedbackTone = 'error';
     closeSamplerOverlay();
-    setSamplerFeedback(support.message, 'error');
     renderSoundbankGrid();
-    updateAllHUD();
     return;
   }
 
@@ -516,19 +468,18 @@ async function startMicrophoneCapture(slotIdx) {
   try {
     const startResult = await sampleRecorder.start();
     if (startResult && startResult.cancelled) {
+      state.samplerUI.feedbackText = `Recording cancelled — Slot ${slotNum} unchanged.`;
+      state.samplerUI.feedbackTone = 'warn';
       closeSamplerOverlay();
-      setSamplerFeedback(`Recording cancelled — Slot ${slotNum} unchanged.`, 'warn');
       renderSoundbankGrid();
-      updateAllHUD();
     }
   } catch (err) {
+    state.samplerUI.feedbackText = (err && err.message)
+      ? err.message
+      : `Microphone recording failed — Slot ${slotNum} unchanged.`;
+    state.samplerUI.feedbackTone = 'error';
     closeSamplerOverlay();
-    setSamplerFeedback(
-      (err && err.message) ? err.message : `Microphone recording failed — Slot ${slotNum} unchanged.`,
-      'error'
-    );
     renderSoundbankGrid();
-    updateAllHUD();
   }
 }
 
@@ -539,15 +490,15 @@ async function stopMicrophoneCapture() {
   try {
     const capture = await sampleRecorder.stop();
     if (!capture || capture.cancelled) {
+      state.samplerUI.feedbackText = `Recording cancelled — Slot ${slotNum} unchanged.`;
+      state.samplerUI.feedbackTone = 'warn';
       closeSamplerOverlay();
-      setSamplerFeedback(`Recording cancelled — Slot ${slotNum} unchanged.`, 'warn');
       renderSoundbankGrid();
-      updateAllHUD();
       return;
     }
 
     state.samplerUI.isDecoding = true;
-    document.getElementById('decodingStatusText').textContent = 'DECODING RECORDING...';
+    state.samplerUI.decodingFileName = `Microphone capture (Slot ${slotNum})`;
     openSamplerOverlay('decoding', slotIdx);
     updateSamplerActionButtons();
 
@@ -560,23 +511,22 @@ async function stopMicrophoneCapture() {
     );
   } catch (err) {
     state.samplerUI.isDecoding = false;
+    state.samplerUI.feedbackText = (err && err.message)
+      ? err.message
+      : `Recording failed — Slot ${slotNum} unchanged.`;
+    state.samplerUI.feedbackTone = 'error';
     closeSamplerOverlay();
-    setSamplerFeedback(
-      (err && err.message) ? err.message : `Recording failed — Slot ${slotNum} unchanged.`,
-      'error'
-    );
     renderSoundbankGrid();
-    updateAllHUD();
   }
 }
 
 function cancelMicrophoneCapture() {
   const slotNum = formatSlotNumber(state.samplerUI.targetSlot);
   sampleRecorder.cancel();
+  state.samplerUI.feedbackText = `Recording cancelled — Slot ${slotNum} unchanged.`;
+  state.samplerUI.feedbackTone = 'warn';
   closeSamplerOverlay();
-  setSamplerFeedback(`Recording cancelled — Slot ${slotNum} unchanged.`, 'warn');
   renderSoundbankGrid();
-  updateAllHUD();
 }
 
 async function toggleSelectedSlotPreview() {
@@ -593,7 +543,7 @@ async function toggleSelectedSlotPreview() {
   }
 
   if (!state.audioEnabled) {
-    setSamplerFeedback('Audio is muted — enable AUDIO in the header to preview.', 'warn');
+    setSamplerFeedback('Audio is muted — enable AUDIO on right global bar to preview.', 'warn');
     return;
   }
 
@@ -623,12 +573,14 @@ function clearImportPending() {
 function handleImportCancelled(slotIdx) {
   clearImportPending();
   const slotNum = formatSlotNumber(slotIdx);
+  state.samplerUI.feedbackText = `Import cancelled — Slot ${slotNum} unchanged.`;
+  state.samplerUI.feedbackTone = 'warn';
   if (state.samplerUI.overlayMode === 'acquire') {
     closeSamplerOverlay();
+  } else {
+    updateAllHUD();
   }
-  setSamplerFeedback(`Import cancelled — Slot ${slotNum} unchanged.`, 'warn');
   renderSoundbankGrid();
-  updateAllHUD();
 }
 
 export function initSampler({ onTracksChanged } = {}) {
@@ -667,7 +619,7 @@ export function initSampler({ onTracksChanged } = {}) {
     }
   });
 
-  // Overlay Action Handlers
+  // Contextual Strip Action Handlers (All on Right Control Surface)
   document.getElementById('btnOverlayRecord').addEventListener('click', () => {
     const targetSlot = state.samplerUI.targetSlot;
     startMicrophoneCapture(targetSlot);
@@ -678,8 +630,9 @@ export function initSampler({ onTracksChanged } = {}) {
     const targetSlot = state.samplerUI.targetSlot;
 
     if (!audioCtxManager.isWebAudioSupported()) {
+      state.samplerUI.feedbackText = 'Web Audio API is unavailable in this browser — cannot decode audio files.';
+      state.samplerUI.feedbackTone = 'error';
       closeSamplerOverlay();
-      setSamplerFeedback('Web Audio API is unavailable in this browser — cannot decode audio files.', 'error');
       return;
     }
 
@@ -709,6 +662,14 @@ export function initSampler({ onTracksChanged } = {}) {
 
     sampleFileInput.click();
   });
+
+  const acquireCancelBtn = document.getElementById('btnAcquireCancel');
+  if (acquireCancelBtn) {
+    acquireCancelBtn.addEventListener('click', () => {
+      if (isSamplerBusy()) return;
+      closeSamplerOverlay();
+    });
+  }
 
   sampleFileInput.addEventListener('change', () => {
     const slotIdx = state.samplerUI.pendingImportSlot !== null
@@ -749,13 +710,14 @@ export function initSampler({ onTracksChanged } = {}) {
     for (const trackIdx of res.unassignedTracks) {
       sampleVoiceEngine.stopTrack(trackIdx);
     }
-    closeSamplerOverlay();
     if (res.cleared) {
       const trackMsg = res.unassignedTracks.length > 0
         ? ` (unassigned ${res.unassignedTracks.map(t => `T${t + 1}`).join(', ')})`
         : '';
-      setSamplerFeedback(`Cleared Slot ${slotNum}${trackMsg}.`, 'neutral');
+      state.samplerUI.feedbackText = `Cleared Slot ${slotNum}${trackMsg}.`;
+      state.samplerUI.feedbackTone = 'neutral';
     }
+    closeSamplerOverlay();
     renderSoundbankGrid();
     onTracksChangedCallback();
     updateAllHUD();
@@ -765,14 +727,5 @@ export function initSampler({ onTracksChanged } = {}) {
     closeSamplerOverlay();
   });
 
-  document.getElementById('samplerOverlayCloseBtn').addEventListener('click', () => {
-    if (isSamplerBusy()) return;
-    closeSamplerOverlay();
-  });
-
-  document.getElementById('samplerOverlay').addEventListener('click', (e) => {
-    if (e.target.id === 'samplerOverlay' && !isSamplerBusy()) {
-      closeSamplerOverlay();
-    }
-  });
+  showContextStrip('samplerStripIdle');
 }

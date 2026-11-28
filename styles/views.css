@@ -30,6 +30,66 @@ canvas#ps1Canvas {
   image-rendering: crisp-edges;
 }
 
+/* Strictly passive OLED/CRT contextual readout bay on LEFT display */
+.display-readout-bay {
+  position: relative;
+  background: linear-gradient(180deg, #0b101b 0%, #090d16 100%);
+  border: 1.5px solid #101622;
+  box-shadow:
+    inset 0 2px 10px rgba(0, 0, 0, 0.92),
+    inset 0 0 2px rgba(103, 232, 249, 0.22);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.display-readout-bay::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.2) 50%);
+  background-size: 100% 3px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Passive sample waveform canvas on LEFT display */
+canvas#leftSampleWaveform {
+  width: 100%;
+  height: 54px;
+  display: block;
+  background: #060911;
+  border: 1px solid rgba(103, 232, 249, 0.22);
+  border-radius: 6px;
+}
+
+/* Passive 2D Mutator X/Y radar on LEFT display */
+.xy-radar-screen {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 50%, #101c30 0%, #060a14 100%);
+  border: 1px solid rgba(103, 232, 249, 0.35);
+  box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.9);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.xy-radar-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: #f2994a;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 8px rgba(242, 153, 74, 0.9);
+  left: 50%;
+  top: 50%;
+  margin-left: -5px;
+  margin-top: -5px;
+  will-change: transform;
+}
+
 /* ChordMatiK Ergonomic 7-Button Keys & Multi-Touch Modifiers */
 .chord-key-lower {
   background: linear-gradient(180deg, #f8f5ed 0%, #ded8c6 100%);
@@ -74,5 +134,50 @@ canvas#ps1Canvas {
   accent-color: var(--te-orange);
   height: 18px;
   touch-action: none;
+}
+
+/* Zero-class-churn playhead highlights (avoids Tailwind Play CDN MutationObserver overhead) */
+.seq-step-btn[data-playhead="1"] {
+  box-shadow: 0 0 0 2px #67e8f9;
+  transform: scale(1.03);
+}
+.seq-step-btn[data-playhead="1"] .seq-step-led {
+  background-color: #67e8f9;
+  box-shadow: 0 0 8px #67e8f9;
+}
+
+.overview-grid-host[data-playhead-step="0"] .overview-cell[data-step="0"],
+.overview-grid-host[data-playhead-step="1"] .overview-cell[data-step="1"],
+.overview-grid-host[data-playhead-step="2"] .overview-cell[data-step="2"],
+.overview-grid-host[data-playhead-step="3"] .overview-cell[data-step="3"],
+.overview-grid-host[data-playhead-step="4"] .overview-cell[data-step="4"],
+.overview-grid-host[data-playhead-step="5"] .overview-cell[data-step="5"],
+.overview-grid-host[data-playhead-step="6"] .overview-cell[data-step="6"],
+.overview-grid-host[data-playhead-step="7"] .overview-cell[data-step="7"],
+.overview-grid-host[data-playhead-step="8"] .overview-cell[data-step="8"],
+.overview-grid-host[data-playhead-step="9"] .overview-cell[data-step="9"],
+.overview-grid-host[data-playhead-step="10"] .overview-cell[data-step="10"],
+.overview-grid-host[data-playhead-step="11"] .overview-cell[data-step="11"],
+.overview-grid-host[data-playhead-step="12"] .overview-cell[data-step="12"],
+.overview-grid-host[data-playhead-step="13"] .overview-cell[data-step="13"],
+.overview-grid-host[data-playhead-step="14"] .overview-cell[data-step="14"],
+.overview-grid-host[data-playhead-step="15"] .overview-cell[data-step="15"],
+.mutate-auto-bar[data-playhead-step="0"] .mutate-auto-cell[data-step="0"],
+.mutate-auto-bar[data-playhead-step="1"] .mutate-auto-cell[data-step="1"],
+.mutate-auto-bar[data-playhead-step="2"] .mutate-auto-cell[data-step="2"],
+.mutate-auto-bar[data-playhead-step="3"] .mutate-auto-cell[data-step="3"],
+.mutate-auto-bar[data-playhead-step="4"] .mutate-auto-cell[data-step="4"],
+.mutate-auto-bar[data-playhead-step="5"] .mutate-auto-cell[data-step="5"],
+.mutate-auto-bar[data-playhead-step="6"] .mutate-auto-cell[data-step="6"],
+.mutate-auto-bar[data-playhead-step="7"] .mutate-auto-cell[data-step="7"],
+.mutate-auto-bar[data-playhead-step="8"] .mutate-auto-cell[data-step="8"],
+.mutate-auto-bar[data-playhead-step="9"] .mutate-auto-cell[data-step="9"],
+.mutate-auto-bar[data-playhead-step="10"] .mutate-auto-cell[data-step="10"],
+.mutate-auto-bar[data-playhead-step="11"] .mutate-auto-cell[data-step="11"],
+.mutate-auto-bar[data-playhead-step="12"] .mutate-auto-cell[data-step="12"],
+.mutate-auto-bar[data-playhead-step="13"] .mutate-auto-cell[data-step="13"],
+.mutate-auto-bar[data-playhead-step="14"] .mutate-auto-cell[data-step="14"],
+.mutate-auto-bar[data-playhead-step="15"] .mutate-auto-cell[data-step="15"] {
+  box-shadow: 0 0 0 1px #67e8f9;
 }
 

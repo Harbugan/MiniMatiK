@@ -15,6 +15,8 @@ import {
   initSequencer,
   renderSequencerGrid,
   renderNoteDetailOverlay,
+  updateSequencerStepVisual,
+  cancelAllStepLongPresses,
   startTransport,
   stopTransport,
   stepSceneSelection,
@@ -47,8 +49,11 @@ export function switchDeckMode(idx) {
   if (modeName !== 'SAMPLER' && state.samplerUI.overlayMode && !isSamplerBusy()) {
     closeSamplerOverlay();
   }
-  if (modeName !== 'SEQ' && hasOpenSequencerOverlay()) {
-    closeSequencerOverlays();
+  if (modeName !== 'SEQ') {
+    cancelAllStepLongPresses();
+    if (hasOpenSequencerOverlay()) {
+      closeSequencerOverlays();
+    }
   }
 
   // 4-position rotary pointer angles
@@ -57,6 +62,7 @@ export function switchDeckMode(idx) {
 
   document.querySelectorAll('.mode-tab').forEach(btn => {
     const active = btn.dataset.mode === modeName;
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
     btn.className = active
       ? 'mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer bg-[#d93829] text-white shadow'
       : 'mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer bg-zinc-800 text-zinc-400 hover:text-white';
@@ -69,6 +75,10 @@ export function switchDeckMode(idx) {
   const activePanel = document.getElementById(`deck-${modeName}`);
   activePanel.classList.remove('hidden');
   activePanel.classList.add('flex');
+
+  if (modeName === 'SEQ') {
+    renderSequencerGrid();
+  }
 
   updateAllHUD();
 }
@@ -85,6 +95,8 @@ export function renderTrackBar() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.trackIndex = String(idx);
+    btn.setAttribute('aria-label', `Track ${trk.id}${trk.muted ? ' (muted)' : ''}${slotObj && slotObj.loaded ? `, ${slotObj.name}` : ', unassigned'}`);
+    btn.setAttribute('aria-pressed', isSel ? 'true' : 'false');
     btn.className = `hw-btn py-1 px-0.5 rounded-lg font-mono-tech flex flex-col items-center justify-center cursor-pointer border ${
       isSel
         ? 'bg-[#222428] text-white border-black ring-2 ring-[#d93829]'
@@ -112,6 +124,7 @@ export function renderTrackBar() {
         playClick(trk.muted ? 430 : 780);
       } else {
         state.activeTrack = idx;
+        state.sequencerUI.selectedEventId = null;
         playClick(880);
       }
       renderTrackBar();
@@ -150,8 +163,10 @@ function bindGlobalControls() {
   });
 
   // Audio Toggle
-  document.getElementById('audioToggleBtn').addEventListener('click', () => {
+  const audioBtn = document.getElementById('audioToggleBtn');
+  audioBtn.addEventListener('click', () => {
     state.audioEnabled = !state.audioEnabled;
+    audioBtn.setAttribute('aria-pressed', state.audioEnabled ? 'true' : 'false');
     document.getElementById('audioLed').className = state.audioEnabled
       ? 'w-2 h-2 rounded-full bg-emerald-400'
       : 'w-2 h-2 rounded-full bg-zinc-600';
@@ -163,27 +178,21 @@ function bindGlobalControls() {
       playClick(1150);
     }
     renderChordMatiKUI();
+    updateAllHUD();
   });
 
   // Scene & BPM Controls (Scene switches queue at next bar while playing; immediate while stopped)
-  document.getElementById('scenePrevBtn').addEventListener('click', () => {
-    stepSceneSelection(-1);
-    playClick(740);
+  const handleSceneStep = (delta, clickFreq) => {
+    stepSceneSelection(delta);
+    state.sequencerUI.selectedEventId = null;
+    playClick(clickFreq);
     renderSequencerGrid();
+    if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
     updateAllHUD();
-  });
-  document.getElementById('sceneNextBtn').addEventListener('click', () => {
-    stepSceneSelection(1);
-    playClick(840);
-    renderSequencerGrid();
-    updateAllHUD();
-  });
-  document.getElementById('sceneJumpBtn').addEventListener('click', () => {
-    stepSceneSelection(8);
-    playClick(940);
-    renderSequencerGrid();
-    updateAllHUD();
-  });
+  };
+  document.getElementById('scenePrevBtn').addEventListener('click', () => handleSceneStep(-1, 740));
+  document.getElementById('sceneNextBtn').addEventListener('click', () => handleSceneStep(1, 840));
+  document.getElementById('sceneJumpBtn').addEventListener('click', () => handleSceneStep(8, 940));
   document.getElementById('bpmDownBtn').addEventListener('click', () => {
     updateSequencerBpm(state.bpm - 5);
   });
@@ -245,7 +254,10 @@ function bootApp() {
   });
   initChordMatiK();
   initSequencer();
-  initMutate({ onAutomationCleared: renderSequencerGrid });
+  initMutate({
+    onAutomationCleared: renderSequencerGrid,
+    onAutoStepRecorded: updateSequencerStepVisual
+  });
 
   renderTrackBar();
   renderSoundbankGrid();
