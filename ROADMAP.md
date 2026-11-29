@@ -13,9 +13,9 @@
 | PR05 — Real Sample Sequencer | DONE | GitHub PR #8 merged to `main` 2026-11-28; owner reports 23/23 physical iPad QA PASS, 0 FAIL. |
 | PR12 — Display & Control UX Retrofit | DONE | GitHub PR #12 merged to `main` 2026-11-28; strictly passive left display & right-only controls accepted by owner. |
 | PR06 — Mutator DSP & Automation | DONE | Implemented in merged GitHub PR #15; owner reports positive physical iPad QA, especially Mutator playability. Cold-start sample acquisition performance remains deferred (see `BUGS.md`). |
-| Scene / Song Mode | DESIGN PENDING | Dedicated scope; not part of PR05. Order relative to Sample Editing to be confirmed. |
+| Scene / Song / Project | UX APPROVED / HANDOVER READY | Six full pages; integrated Neon High contract; implementation pending. |
 | Sample Editing | DESIGN PENDING | Dedicated post-PR05 work; non-destructive Trim, Pitch, Volume, Reverse. Identifier TBD. |
-| PR07 — Persistence & Polish | PLANNED | Local save/load, portable samples, regression and visual polish; assess early minimum save/load due to data-loss risk. |
+| PR07 — Persistence & Polish | PLANNED / SCOPE TO RECONCILE | Persistence now included in approved integrated Scene / Song / Project milestone; retain identifier until explicit replanning. |
 
 ## Completed milestone — Display & Control UX Retrofit (PR #12)
 
@@ -48,3 +48,10 @@ The order of Song Mode versus Sample Editing and early persistence is provisiona
 
 ## Release gates
 For every implementation PR: focused scope, acceptance criteria, automated checks, physical iPad QA where applicable, regression notes, owner approval and explicit merge authorization. No auto-merge.
+
+## Next approved milestone — Scene / Song / Project (Neon High handover, 2026-11-29)
+**Status: UX APPROVED / IMPLEMENTATION HANDOVER AUTHORIZED; not implemented.** Integrated contract: `TASKS/SCENE-SONG-PROJECT-INTEGRATED.md`. One feature PR with internal checkpoints and owner physical iPad QA; no auto-merge.
+
+Six **peer-level full pages in exact order**: 01 SAMPLER, 02 CHORDMATIK, 03 SEQ-16, **04 SONG / SCENE**, **05 MUTATE**, **06 PROJECT**. SONG / SCENE and PROJECT are not submenus. Left display remains strictly passive; all interaction remains on right.
+
+Milestone includes PROJECT New/Save/Load/versioned portable `.mmt` import/export, WAV full-song export; metronome OFF/REC/ON with optional one-bar count-in; LOOP + fixed-length CHAIN recording with cross-scene notes/automation and safe overdub; Scene Manager Copy/Clear/Duplicate/Move/Swap/Insert/Undo; non-destructive Song Arrangement with scene references and LOOP SONG/STOP AT END. Prioritize persistence before extended recording. Sample Editing remains separate, not included. Keep PR07 historical identifier; reconcile its persistence scope after this milestone rather than silently renumbering.
