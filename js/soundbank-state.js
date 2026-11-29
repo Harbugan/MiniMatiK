@@ -15,6 +15,7 @@ export const SLOT_COLORS = ['#d93829', '#2f80ed', '#27ae60', '#f2994a', '#9b51e0
       loaded: false,
       name: null,
       buffer: null,
+      rawBytes: null,
       duration: 0,
       sampleRate: 0,
       channels: 0,
@@ -116,6 +117,9 @@ export const SLOT_COLORS = ['#d93829', '#2f80ed', '#27ae60', '#f2994a', '#9b51e0
     slot.loaded = true;
     slot.name = sanitizeSampleName(payload.name, fallback);
     slot.buffer = payload.buffer;
+    slot.rawBytes = payload.rawBytes instanceof Uint8Array
+      ? payload.rawBytes
+      : (payload.rawBytes instanceof ArrayBuffer ? new Uint8Array(payload.rawBytes) : null);
     slot.duration = Number.isFinite(payload.duration) ? payload.duration : (payload.buffer.duration || 0);
     slot.sampleRate = payload.sampleRate || payload.buffer.sampleRate || 0;
     slot.channels = payload.channels || payload.buffer.numberOfChannels || 0;

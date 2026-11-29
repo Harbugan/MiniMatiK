@@ -1,8 +1,11 @@
 /**
  * MiniMatik — Shared Application State & Musical Constants
  *
- * Single source of truth for application state across all four modes,
- * 19-slot soundbank, 7 tracks, 64 scenes x 16 steps, ChordMatiK, and X/Y Mutate.
+ * Single source of truth for application state across all six peer-level pages:
+ * 01 SAMPLER, 02 CHORDMATIK, 03 SEQ-16, 04 SONG / SCENE, 05 MUTATE, 06 PROJECT.
+ * Manages 19-slot soundbank, 7 tracks, 64 scenes x 16 steps, fixed-length CHAIN,
+ * reference-based Song Arrangement, bounded scene Undo, Metronome/Count-In,
+ * ChordMatiK, X/Y Mutate, and Project persistence metadata.
  */
 import {
   createEmptySoundbank,
@@ -19,21 +22,31 @@ import {
   trackHasAutomation,
   countTrackAutoCoveredSteps
 } from './mutate-automation.js';
+import {
+  createInitialSceneNames,
+  createInitialChainState,
+  createInitialSongState,
+  createSceneUndoStack
+} from './scene-song-model.js';
 
-export const DECK_MODES = ['SAMPLER', 'CHORDMATIK', 'SEQ', 'MUTATE'];
+export const DECK_MODES = ['SAMPLER', 'CHORDMATIK', 'SEQ', 'SONG', 'MUTATE', 'PROJECT'];
 
 export const JP_MODE_TITLES = {
   SAMPLER: 'サウンドバンク',
   CHORDMATIK: 'コードマティック',
   SEQ: 'シーケンサー',
-  MUTATE: 'ミューテーター'
+  SONG: 'ソング場面',
+  MUTATE: 'ミューテーター',
+  PROJECT: 'プロジェクト'
 };
 
 export const MODE_DISPLAY_LABELS = {
   SAMPLER: '01. SAMPLER',
   CHORDMATIK: '02. CHORDMATIK',
   SEQ: '03. SEQ-16',
-  MUTATE: '04. MUTATE'
+  SONG: '04. SONG / SCENE',
+  MUTATE: '05. MUTATE',
+  PROJECT: '06. PROJECT'
 };
 
 // All 12 chromatic keys (C through B)
@@ -42,18 +55,28 @@ export const ROOT_NOTES = CHROMATIC_ROOTS;
 export { NOTE_NAMES, createInitialScenes };
 
 export function createInitialState() {
+  const now = Date.now();
   return {
-    modeIndex: 0, // 0: SAMPLER, 1: CHORDMATIK, 2: SEQ, 3: MUTATE
+    modeIndex: 0, // 0: SAMPLER, 1: CHORDMATIK, 2: SEQ, 3: SONG, 4: MUTATE, 5: PROJECT
     audioEnabled: true,
     isPlaying: false,
     isRecording: false,
+    transportMode: 'LOOP', // 'LOOP' | 'CHAIN' | 'SONG'
     quantizeEnabled: true, // Q ON (nearest 16th) / Q OFF (preserved microtiming)
     bpm: 120,
     currentStep: 0,
     activeTrack: 0, // 0..6 (TRK 1..7)
     currentScene: 0, // 0..63 (SCN 01..64)
-    queuedScene: null, // null | 0..63 (next-bar queued scene while playing)
+    queuedScene: null, // null | 0..63 (next-bar queued scene while playing in LOOP)
     selectedSlot: 0, // 0..18 (Slot 01..19)
+
+    // Metronome & optional 1-bar count-in (utility signal only, excluded from WAV export)
+    metronome: {
+      mode: 'OFF', // 'OFF' | 'REC' | 'ON'
+      countIn: false, // false = OFF, true = 1 BAR
+      countInActive: false,
+      countInBeat: 0 // 0..3 while countInActive
+    },
 
     // 19 Soundbank slots — starts genuinely empty at 00/19 (no factory samples)
     soundbank: createEmptySoundbank(),
@@ -86,6 +109,51 @@ export function createInitialState() {
     },
 
     scenes: createInitialScenes(),
+    sceneNames: createInitialSceneNames(),
+
+    // Fixed-length multi-scene CHAIN & Reference-based Song Arrangement
+    chain: createInitialChainState(),
+    song: createInitialSongState(),
+    sceneUndo: createSceneUndoStack(),
+
+    // Mode 04 SONG / SCENE UI state
+    songUI: {
+      subTab: 'SCENES', // 'SCENES' | 'CHAIN' | 'SONG'
+      sceneBankPage: 0, // 0..7 (8 scenes per bank page)
+      selectedScene: 0, // 0..63 (library scene selected for inspection/editing)
+      pendingOp: null,  // null | 'copy' | 'move' | 'swap' | 'clear' | 'clearSong' | 'chainAuth'
+      targetScene: 1,
+      songPage: 0,
+      feedbackText: 'SCENE LIBRARY (64 SLOTS) · CHAIN RECORD · REFERENCE SONG ARRANGEMENT',
+      feedbackTone: 'neutral'
+    },
+
+    // Mode 06 PROJECT persistence metadata & UI state
+    project: {
+      id: null,
+      name: 'Untitled Project',
+      createdAt: now,
+      updatedAt: now,
+      lastSavedAt: null,
+      dirty: false
+    },
+    projectUI: {
+      savedProjects: [],
+      listPage: 0,
+      pendingAction: null, // null | { type: 'new' | 'load' | 'delete' | 'import', projectId?, projectName?, file? }
+      isBusy: false,
+      busyLabel: '',
+      exportProgress: 0,
+      storageHealth: {
+        supported: true,
+        persisted: false,
+        usageBytes: null,
+        quotaBytes: null,
+        evictionNotice: 'Safari/browser may evict local storage · export .mmt files for backup.'
+      },
+      feedbackText: 'SAVE LOCALLY, EXPORT PORTABLE .MMT, OR RENDER FULL SONG WAV',
+      feedbackTone: 'neutral'
+    },
 
     // ChordMatiK PR04 state
     chordmatik: {
@@ -122,6 +190,13 @@ export function createInitialState() {
 }
 
 export const state = createInitialState();
+
+export function markProjectDirty(appState = state) {
+  if (appState?.project) {
+    appState.project.dirty = true;
+    appState.project.updatedAt = Date.now();
+  }
+}
 
 export function getLoadedCount(appState = state) {
   return getSoundbankLoadedCount(appState.soundbank);
