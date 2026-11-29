@@ -13,7 +13,7 @@
  * - During playback, recorded curves remain authoritative whenever the user is not
  *   actively manipulating the joystick; live touch overrides smoothly and hands back cleanly.
  */
-import { state } from './state.js';
+import { state, markProjectDirty } from './state.js';
 import { playClick, ensureAudioCtx, trackDspEngine } from './audio.js';
 import { updateAllHUD, syncLiveJoystickReadout, syncLiveAutoStep } from './display.js';
 import {
@@ -129,19 +129,21 @@ function notifyChangedSteps(changedSteps) {
   }
 }
 
-function startTouchWriteAt(nx, ny, trackIndex = state.activeTrack) {
+function startTouchWriteAt(nx, ny, trackIndex = state.activeTrack, { explicitStepPos = null } = {}) {
   const pos = getClockPos();
-  if (!pos.isPlaying || !state.isRecording) return null;
+  if (!pos.isPlaying || !state.isRecording || pos.isCountIn) return null;
   const trackSteps = state.scenes[pos.sceneIndex]?.[trackIndex];
   if (!trackSteps) return null;
 
-  const session = beginTouchWriteSession(trackSteps, pos.stepPos, nx, ny);
+  const startPos = Number.isFinite(explicitStepPos) ? explicitStepPos : pos.stepPos;
+  const session = beginTouchWriteSession(trackSteps, startPos, nx, ny);
   touchWriteSession = {
     sceneIndex: pos.sceneIndex,
     trackIndex,
     session
   };
 
+  markProjectDirty();
   notifyChangedSteps(session.changedSteps);
 
   stopTouchWriteHeartbeat();
@@ -164,12 +166,13 @@ function recordTouchWritePoint(nx, ny, force = false) {
   }
 
   const pos = getClockPos();
-  if (!pos.isPlaying) return null;
+  if (!pos.isPlaying || pos.isCountIn) return null;
 
   const targetTrack = state.joystick.liveOverrideTrack ?? state.activeTrack;
 
-  // Handle mid-drag queued next-bar scene transition cleanly without cross-scene corruption
+  // Handle mid-drag scene transition (CHAIN / queued next-bar) cleanly with exact boundary continuity
   if (!touchWriteSession || touchWriteSession.trackIndex !== targetTrack || touchWriteSession.sceneIndex !== pos.sceneIndex) {
+    const crossedScene = Boolean(touchWriteSession && touchWriteSession.trackIndex === targetTrack && touchWriteSession.sceneIndex !== pos.sceneIndex);
     if (touchWriteSession) {
       const oldSteps = state.scenes[touchWriteSession.sceneIndex]?.[touchWriteSession.trackIndex];
       if (oldSteps) {
@@ -178,13 +181,25 @@ function recordTouchWritePoint(nx, ny, force = false) {
       }
       touchWriteSession = null;
     }
-    return startTouchWriteAt(nx, ny, targetTrack);
+    // Anchor the incoming scene cleanly at step 0.0 when sweeping continuously across a bar boundary
+    const created = startTouchWriteAt(nx, ny, targetTrack, { explicitStepPos: crossedScene ? 0 : null });
+    if (created && crossedScene && pos.stepPos > 0.02) {
+      const nextSteps = state.scenes[created.sceneIndex]?.[created.trackIndex];
+      if (nextSteps) {
+        const res2 = updateTouchWriteSession(created.session, nextSteps, pos.stepPos, nx, ny, { force });
+        notifyChangedSteps(res2.changedSteps);
+      }
+    }
+    return created;
   }
 
   const trackSteps = state.scenes[touchWriteSession.sceneIndex]?.[touchWriteSession.trackIndex];
   if (!trackSteps) return null;
 
   const res = updateTouchWriteSession(touchWriteSession.session, trackSteps, pos.stepPos, nx, ny, { force });
+  if (res.wrotePoint || res.changedSteps.size > 0) {
+    markProjectDirty();
+  }
   notifyChangedSteps(res.changedSteps);
   return res;
 }
@@ -195,7 +210,7 @@ function endTouchWriteAtCurrent(nx, ny) {
 
   const pos = getClockPos();
   const trackSteps = state.scenes[touchWriteSession.sceneIndex]?.[touchWriteSession.trackIndex];
-  if (trackSteps && pos.isPlaying && pos.sceneIndex === touchWriteSession.sceneIndex) {
+  if (trackSteps && pos.isPlaying && !pos.isCountIn && pos.sceneIndex === touchWriteSession.sceneIndex) {
     const res = updateTouchWriteSession(touchWriteSession.session, trackSteps, pos.stepPos, nx, ny, { force: true });
     notifyChangedSteps(res.changedSteps);
   }
@@ -376,7 +391,10 @@ export function clearTrackAutomation(onAfterClear = onAutomationClearedCb) {
     touchWriteSession = null;
   }
 
-  clearTrackAutomationCurve(state.scenes[sceneIdx][trackIdx]);
+  const cleared = clearTrackAutomationCurve(state.scenes[sceneIdx][trackIdx]);
+  if (cleared) {
+    markProjectDirty();
+  }
 
   if (!isTrackLiveOverridden(trackIdx)) {
     state.joystick.trackLiveXY[trackIdx].x = 0;

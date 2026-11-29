@@ -18,7 +18,8 @@ export const STEP_COUNT = 16;
 
 export const DEFAULT_EVENT_DURATION_STEPS = 1.0;
 export const MIN_DURATION_STEPS = 0.125; // 1/8 of a 16th step (~15.6ms at 120 BPM)
-export const MAX_DURATION_STEPS = 16.0;  // Up to a full 16-step bar
+export const SINGLE_BAR_MAX_DURATION_STEPS = 16.0;
+export const MAX_DURATION_STEPS = 256.0; // Up to 16 full scenes for CHAIN / SONG sustained Gate notes
 
 let nextEventCounter = 1;
 

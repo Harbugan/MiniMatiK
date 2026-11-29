@@ -154,6 +154,7 @@ export class SampleDecodeError extends Error {
 
     return {
       buffer: audioBuffer,
+      rawBytes: new Uint8Array(arrayBuffer.slice(0)),
       duration: audioBuffer.duration,
       sampleRate: audioBuffer.sampleRate,
       channels: audioBuffer.numberOfChannels,
@@ -215,6 +216,7 @@ export class SampleDecodeError extends Error {
 
     return {
       buffer: audioBuffer,
+      rawBytes: new Uint8Array(arrayBuffer.slice(0)),
       duration: audioBuffer.duration,
       sampleRate: audioBuffer.sampleRate,
       channels: audioBuffer.numberOfChannels,

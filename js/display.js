@@ -31,8 +31,10 @@ import {
 import { formatSlotNumber, formatDuration, getTracksForSlot } from './soundbank-state.js';
 import { getScale, normalizeRootIndex, MODIFIER_IDS } from './chordmatik-theory.js';
 import {
+  SCENE_COUNT,
   STEP_COUNT,
   TRACK_COUNT,
+  getBarDurationSec,
   migrateStep,
   getSubStepOffset,
   formatMidiNote,
@@ -44,6 +46,11 @@ import {
   countTrackAutoPoints
 } from './mutate-automation.js';
 import { formatDspReadout } from './track-dsp-engine.js';
+import {
+  getSceneReferences,
+  getUndoSummary,
+  formatSceneCode
+} from './scene-song-model.js';
 
 const POLY_VERTS = [
   [0, 1.4, 0],
@@ -1292,6 +1299,265 @@ function renderLeftMutateContext(panel) {
   lastMutatePlayhead = curPlayhead;
 }
 
+function formatByteSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function countPopulatedScenes() {
+  let count = 0;
+  for (let i = 0; i < SCENE_COUNT; i++) {
+    if (!isSceneEmpty(state.scenes[i])) count++;
+  }
+  return count;
+}
+
+function mountSongView(panel) {
+  resetPanelMount(panel, 'song');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1 gap-2">
+      <span data-ref="title" class="font-extrabold text-cyan-300 truncate">SONG / SCENE // OVERVIEW</span>
+      <span data-ref="modeBadge" class="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-amber-300 font-bold shrink-0">LOOP</span>
+    </div>
+
+    <div class="grid grid-cols-3 gap-1.5 my-1 text-[9px]">
+      <div class="bg-black/55 border border-zinc-800 rounded px-1.5 py-1">
+        <div class="text-[8px] text-zinc-500">PLAYING</div>
+        <div data-ref="playingPos" class="font-extrabold text-emerald-300 truncate">SCN 01</div>
+      </div>
+      <div class="bg-black/55 border border-zinc-800 rounded px-1.5 py-1">
+        <div class="text-[8px] text-zinc-500">SELECTED</div>
+        <div data-ref="selectedPos" class="font-extrabold text-amber-300 truncate">SCN 01</div>
+      </div>
+      <div class="bg-black/55 border border-zinc-800 rounded px-1.5 py-1">
+        <div class="text-[8px] text-zinc-500">SONG / CHAIN</div>
+        <div data-ref="songSummary" class="font-extrabold text-cyan-300 truncate">0B · 0.0s</div>
+      </div>
+    </div>
+
+    <div data-ref="opBanner" class="hidden rounded border px-2 py-1 text-[9px] font-bold truncate"></div>
+
+    <div data-ref="gridHost" class="flex flex-col gap-1 my-auto"></div>
+
+    <div class="flex items-center justify-between text-[8.5px] text-zinc-400">
+      <span data-ref="refsLine" class="truncate">REFS: 0 SONG · 0 CHAIN</span>
+      <span data-ref="undoLine" class="text-cyan-300 font-bold shrink-0">UNDO: 0</span>
+    </div>
+
+    <div data-ref="feedback" class="text-[9px] px-2 py-1 rounded border truncate"></div>
+  `;
+  const gridHost = panel.querySelector('[data-ref="gridHost"]');
+  const gridRefs = createSceneOverviewGridDom(gridHost);
+  panelRefs = {
+    title: panel.querySelector('[data-ref="title"]'),
+    modeBadge: panel.querySelector('[data-ref="modeBadge"]'),
+    playingPos: panel.querySelector('[data-ref="playingPos"]'),
+    selectedPos: panel.querySelector('[data-ref="selectedPos"]'),
+    songSummary: panel.querySelector('[data-ref="songSummary"]'),
+    opBanner: panel.querySelector('[data-ref="opBanner"]'),
+    gridRefs,
+    refsLine: panel.querySelector('[data-ref="refsLine"]'),
+    undoLine: panel.querySelector('[data-ref="undoLine"]'),
+    feedback: panel.querySelector('[data-ref="feedback"]')
+  };
+}
+
+function renderLeftSongContext(panel) {
+  if (activePanelKey !== 'song') mountSongView(panel);
+
+  const ui = state.songUI;
+  const selScene = ui.selectedScene;
+  const playScene = state.currentScene;
+  const blocks = state.song?.blocks || [];
+  const chainScenes = state.chain?.scenes || [];
+  const barDur = getBarDurationSec(state.bpm);
+  const songDurSec = blocks.length * barDur;
+  const refs = getSceneReferences(state, selScene);
+  const undo = getUndoSummary(state.sceneUndo);
+
+  setText(panelRefs.title, `SONG / SCENE // ${ui.subTab === 'SCENES' ? 'LIBRARY' : (ui.subTab === 'CHAIN' ? 'CHAIN REC' : 'ARRANGEMENT')}`);
+  const modeLabel = state.transportMode === 'SONG'
+    ? (state.song.loopSong ? 'SONG · LOOP' : 'SONG · STOP')
+    : (state.transportMode === 'CHAIN' ? `CHAIN (${chainScenes.length}B)` : 'LOOP 1B');
+  setText(panelRefs.modeBadge, modeLabel);
+
+  if (state.transportMode === 'SONG' && blocks.length > 0) {
+    const blkNum = (state.song.playingBlockIndex || 0) + 1;
+    setText(panelRefs.playingPos, `B${blkNum}/${blocks.length} · ${formatSceneCode(playScene)}`);
+  } else if (state.transportMode === 'CHAIN' && chainScenes.length > 0) {
+    const chNum = (state.chain.playingChainIndex || 0) + 1;
+    setText(panelRefs.playingPos, `C${chNum}/${chainScenes.length} · ${formatSceneCode(playScene)}`);
+  } else {
+    setText(panelRefs.playingPos, formatSceneCode(playScene));
+  }
+
+  const selStats = summarizeScene(selScene);
+  setText(panelRefs.selectedPos, `${formatSceneCode(selScene)} (${selStats.totalEvents} EV)`);
+  setText(panelRefs.songSummary, blocks.length > 0 ? `${blocks.length}B · ${formatDuration(songDurSec)}` : `SONG 0B · CH ${chainScenes.length}B`);
+
+  // Contextual warning / source-vs-destination banner for Library or Arrangement operations
+  if (ui.pendingOp) {
+    const tgt = ui.targetScene;
+    const tgtEmpty = isSceneEmpty(state.scenes[tgt]);
+    const tgtRefs = getSceneReferences(state, tgt);
+    let bannerMsg = '';
+    let bannerCls = 'rounded border px-2 py-1 text-[9px] font-bold truncate border-amber-400/70 bg-amber-950/60 text-amber-200';
+
+    if (ui.pendingOp === 'copy') {
+      bannerMsg = tgtEmpty
+        ? `COPY ${formatSceneCode(selScene)} → ${formatSceneCode(tgt)} (EMPTY)`
+        : `⚠ OVERWRITE ${formatSceneCode(tgt)} (${tgtRefs.songCount}× SONG REFS)`;
+      if (!tgtEmpty) bannerCls = 'rounded border px-2 py-1 text-[9px] font-bold truncate border-red-500/70 bg-red-950/65 text-red-200';
+    } else if (ui.pendingOp === 'move') {
+      bannerMsg = tgtEmpty
+        ? `MOVE ${formatSceneCode(selScene)} → ${formatSceneCode(tgt)} (REFS FOLLOW)`
+        : `⚠ MOVE OVERWRITES ${formatSceneCode(tgt)} (${tgtRefs.songCount}× REFS)`;
+      if (!tgtEmpty) bannerCls = 'rounded border px-2 py-1 text-[9px] font-bold truncate border-red-500/70 bg-red-950/65 text-red-200';
+    } else if (ui.pendingOp === 'swap') {
+      bannerMsg = `SWAP ${formatSceneCode(selScene)} ↔ ${formatSceneCode(tgt)} (REFS STAY INTACT)`;
+      bannerCls = 'rounded border px-2 py-1 text-[9px] font-bold truncate border-cyan-400/70 bg-cyan-950/60 text-cyan-200';
+    } else if (ui.pendingOp === 'clear') {
+      bannerMsg = refs.totalRefs > 0
+        ? `⚠ CLEAR ${formatSceneCode(selScene)} · USED ${refs.songCount}× SONG, ${refs.chainCount}× CHAIN`
+        : `⚠ CONFIRM CLEAR ${formatSceneCode(selScene)} (ALL 7 TRACKS)`;
+      bannerCls = 'rounded border px-2 py-1 text-[9px] font-bold truncate border-red-500/70 bg-red-950/65 text-red-200';
+    } else if (ui.pendingOp === 'clearSong') {
+      bannerMsg = `⚠ CLEAR ALL ${blocks.length} SONG BLOCKS (LIBRARY SCENES KEPT)`;
+      bannerCls = 'rounded border px-2 py-1 text-[9px] font-bold truncate border-red-500/70 bg-red-950/65 text-red-200';
+    }
+
+    setClass(panelRefs.opBanner, bannerCls);
+    setText(panelRefs.opBanner, bannerMsg);
+    setHidden(panelRefs.opBanner, false);
+  } else {
+    setHidden(panelRefs.opBanner, true);
+  }
+
+  // Show 7x16 overview of the selected scene (or destination preview when picking target)
+  const previewScene = (ui.pendingOp === 'copy' || ui.pendingOp === 'move' || ui.pendingOp === 'swap')
+    ? ui.targetScene
+    : selScene;
+  const showPlayhead = state.isPlaying && previewScene === state.currentScene;
+  syncSceneOverviewGrid(panelRefs.gridRefs, previewScene, { compact: true, showPlayhead });
+
+  setText(panelRefs.refsLine, `${formatSceneCode(selScene)} REFS: ${refs.songCount} SONG · ${refs.chainCount} CHAIN`);
+  setText(panelRefs.undoLine, undo.canUndo ? `UNDO: ${undo.count} (${undo.lastLabel})` : 'UNDO: 0');
+  setClass(panelRefs.feedback, `text-[9px] px-2 py-1 rounded border ${TONE_COLORS[ui.feedbackTone] || TONE_COLORS.neutral} truncate`);
+  setText(panelRefs.feedback, ui.feedbackText);
+}
+
+function mountProjectView(panel) {
+  resetPanelMount(panel, 'project');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1 gap-2">
+      <span data-ref="title" class="font-extrabold text-amber-300 truncate">PROJECT // UNTITLED</span>
+      <span data-ref="dirtyTag" class="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-bold shrink-0">CLEAN</span>
+    </div>
+
+    <div class="grid grid-cols-3 gap-1.5 my-1 text-[9px]">
+      <div class="bg-black/55 border border-zinc-800 rounded px-1.5 py-1">
+        <div class="text-[8px] text-zinc-500">SAMPLES</div>
+        <div data-ref="bankInfo" class="font-extrabold text-emerald-300">00/19</div>
+      </div>
+      <div class="bg-black/55 border border-zinc-800 rounded px-1.5 py-1">
+        <div class="text-[8px] text-zinc-500">SCENES USED</div>
+        <div data-ref="sceneInfo" class="font-extrabold text-cyan-300">00/64</div>
+      </div>
+      <div class="bg-black/55 border border-zinc-800 rounded px-1.5 py-1">
+        <div class="text-[8px] text-zinc-500">SONG EXPORT</div>
+        <div data-ref="songInfo" class="font-extrabold text-amber-300 truncate">NO SONG</div>
+      </div>
+    </div>
+
+    <div data-ref="statusCard" class="bg-black/55 border border-zinc-800 rounded-lg px-2 py-1.5 flex flex-col gap-1 my-auto">
+      <div data-ref="statusTitle" class="text-[9.5px] font-extrabold text-white truncate">LOCAL STORAGE &amp; .MMT CONTAINER</div>
+      <div data-ref="statusDetail" class="text-[8.5px] text-zinc-300 leading-snug"></div>
+      <div data-ref="progressWrap" class="hidden w-full h-2 bg-zinc-900 rounded overflow-hidden border border-zinc-700">
+        <div data-ref="progressBar" class="h-full bg-cyan-400" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <div data-ref="feedback" class="text-[9px] px-2 py-1 rounded border truncate"></div>
+  `;
+  panelRefs = {
+    title: panel.querySelector('[data-ref="title"]'),
+    dirtyTag: panel.querySelector('[data-ref="dirtyTag"]'),
+    bankInfo: panel.querySelector('[data-ref="bankInfo"]'),
+    sceneInfo: panel.querySelector('[data-ref="sceneInfo"]'),
+    songInfo: panel.querySelector('[data-ref="songInfo"]'),
+    statusCard: panel.querySelector('[data-ref="statusCard"]'),
+    statusTitle: panel.querySelector('[data-ref="statusTitle"]'),
+    statusDetail: panel.querySelector('[data-ref="statusDetail"]'),
+    progressWrap: panel.querySelector('[data-ref="progressWrap"]'),
+    progressBar: panel.querySelector('[data-ref="progressBar"]'),
+    feedback: panel.querySelector('[data-ref="feedback"]')
+  };
+}
+
+function renderLeftProjectContext(panel) {
+  if (activePanelKey !== 'project') mountProjectView(panel);
+
+  const proj = state.project;
+  const ui = state.projectUI;
+  const loaded = cachedLoadedCount;
+  const popScenes = countPopulatedScenes();
+  const blocks = state.song?.blocks || [];
+  const songDurSec = blocks.length * getBarDurationSec(state.bpm);
+
+  setText(panelRefs.title, `PROJECT // ${proj.name}`);
+  setText(panelRefs.dirtyTag, proj.dirty ? '● UNSAVED' : (proj.lastSavedAt ? '✓ SAVED' : 'CLEAN'));
+  setClass(
+    panelRefs.dirtyTag,
+    proj.dirty
+      ? 'text-[9px] px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/70 text-amber-300 font-extrabold shrink-0'
+      : 'text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 font-bold shrink-0'
+  );
+
+  setText(panelRefs.bankInfo, `${String(loaded).padStart(2, '0')}/19 USER`);
+  setText(panelRefs.sceneInfo, `${String(popScenes).padStart(2, '0')}/64 USED`);
+  setText(panelRefs.songInfo, blocks.length > 0 ? `${blocks.length}B · ${formatDuration(songDurSec)}` : 'NO SONG YET');
+
+  if (ui.isBusy) {
+    setClass(panelRefs.statusCard, 'bg-cyan-950/45 border border-cyan-400/60 rounded-lg px-2 py-1.5 flex flex-col gap-1 my-auto');
+    setText(panelRefs.statusTitle, ui.busyLabel || 'PROCESSING...');
+    setText(panelRefs.statusDetail, 'Deterministic 44.1kHz / 16-bit stereo PCM · Metronome excluded');
+    setHidden(panelRefs.progressWrap, false);
+    if (panelRefs.progressBar) {
+      panelRefs.progressBar.style.width = `${Math.round(Math.max(5, Math.min(100, (ui.exportProgress || 0) * 100)))}%`;
+    }
+  } else if (ui.pendingAction) {
+    setClass(panelRefs.statusCard, 'bg-red-950/55 border border-red-500/75 rounded-lg px-2 py-1.5 flex flex-col gap-1 my-auto');
+    setHidden(panelRefs.progressWrap, true);
+    const pa = ui.pendingAction;
+    if (pa.type === 'new') {
+      setText(panelRefs.statusTitle, '⚠ UNSAVED CHANGES — CONFIRM NEW PROJECT');
+      setText(panelRefs.statusDetail, 'Starting NEW resets to 00/19 empty slots and 64 empty scenes. Tap CONFIRM or CANCEL on right.');
+    } else if (pa.type === 'load') {
+      setText(panelRefs.statusTitle, `⚠ UNSAVED CHANGES — LOAD "${pa.projectName}"?`);
+      setText(panelRefs.statusDetail, 'Current unsaved session will be replaced transactionally after validation. Confirm on right.');
+    } else if (pa.type === 'delete') {
+      setText(panelRefs.statusTitle, `⚠ DELETE LOCAL PROJECT "${pa.projectName}"?`);
+      setText(panelRefs.statusDetail, 'Removes local IndexedDB copy permanently. Exported .mmt files are unaffected.');
+    } else if (pa.type === 'import') {
+      setText(panelRefs.statusTitle, `⚠ UNSAVED CHANGES — IMPORT .MMT?`);
+      setText(panelRefs.statusDetail, 'File is validated & decoded in staging first; invalid archives never overwrite current work.');
+    }
+  } else {
+    setClass(panelRefs.statusCard, 'bg-black/55 border border-zinc-800 rounded-lg px-2 py-1.5 flex flex-col gap-1 my-auto');
+    setHidden(panelRefs.progressWrap, true);
+    const h = ui.storageHealth || {};
+    const usageStr = Number.isFinite(h.usageBytes)
+      ? `USED ${formatByteSize(h.usageBytes)}${Number.isFinite(h.quotaBytes) ? ` / ${formatByteSize(h.quotaBytes)}` : ''}`
+      : `${ui.savedProjects.length} LOCAL PROJECT(S)`;
+    setText(panelRefs.statusTitle, `STORAGE: ${usageStr} · .MMT v1 PORTABLE`);
+    setText(panelRefs.statusDetail, h.evictionNotice || 'Safari may evict local storage · export .mmt files for safe backup.');
+  }
+
+  setClass(panelRefs.feedback, `text-[9px] px-2 py-1 rounded border ${TONE_COLORS[ui.feedbackTone] || TONE_COLORS.neutral} truncate`);
+  setText(panelRefs.feedback, ui.feedbackText);
+}
+
 export function renderLeftContextPanel() {
   const panel = getEl('leftContextPanel');
   if (!panel) return;
@@ -1303,6 +1569,10 @@ export function renderLeftContextPanel() {
     renderLeftChordMatiKContext(panel);
   } else if (modeName === 'SEQ') {
     renderLeftSequencerContext(panel);
+  } else if (modeName === 'SONG') {
+    renderLeftSongContext(panel);
+  } else if (modeName === 'PROJECT') {
+    renderLeftProjectContext(panel);
   } else {
     renderLeftMutateContext(panel);
   }
@@ -1320,11 +1590,22 @@ function updateStateBadge() {
   } else if (state.samplerUI.previewSlot !== null) {
     setText(stateBadge, `▶ PREVIEW // S${formatSlotNumber(state.samplerUI.previewSlot)}`);
     setClass(stateBadge, 'bg-[#2f80ed] text-white px-2 py-0.5 rounded font-bold tracking-wide');
+  } else if (state.isPlaying && state.metronome?.countInActive) {
+    setText(stateBadge, `COUNT-IN ${(state.metronome.countInBeat || 0) + 1}/4`);
+    setClass(stateBadge, 'bg-amber-400 text-black px-2 py-0.5 rounded font-extrabold tracking-wide animate-pulse');
   } else if (state.isRecording) {
-    setText(stateBadge, `● LIVE REC // STEP ${String(state.currentStep + 1).padStart(2, '0')}`);
+    const prefix = state.transportMode === 'CHAIN'
+      ? `● CHN ${(state.chain?.playingChainIndex || 0) + 1}/${state.chain?.scenes?.length || 1}`
+      : '● LIVE REC';
+    setText(stateBadge, `${prefix} // S${String(state.currentStep + 1).padStart(2, '0')}`);
     setClass(stateBadge, 'bg-red-600 text-white px-2 py-0.5 rounded font-bold tracking-wide animate-pulse');
   } else if (state.isPlaying) {
-    setText(stateBadge, `▶ STEP ${String(state.currentStep + 1).padStart(2, '0')}/16 // ${state.bpm}`);
+    const prefix = state.transportMode === 'SONG'
+      ? `▶ B${(state.song?.playingBlockIndex || 0) + 1}/${state.song?.blocks?.length || 0}`
+      : (state.transportMode === 'CHAIN'
+        ? `▶ C${(state.chain?.playingChainIndex || 0) + 1}/${state.chain?.scenes?.length || 1}`
+        : '▶');
+    setText(stateBadge, `${prefix} S${String(state.currentStep + 1).padStart(2, '0')}/16 // ${state.bpm}`);
     setClass(stateBadge, 'bg-emerald-600 text-white px-2 py-0.5 rounded font-bold tracking-wide');
   } else {
     setText(stateBadge, `READY // ${state.bpm} BPM`);
@@ -1401,6 +1682,15 @@ export function updateVisualStepHUD({ stepIndex, sceneIndex, autoChanged = false
           : 'NO AUTO'
       );
     }
+    return;
+  }
+
+  if (modeName === 'SONG' && activePanelKey === 'song' && panelRefs) {
+    const previewScene = (state.songUI.pendingOp === 'copy' || state.songUI.pendingOp === 'move' || state.songUI.pendingOp === 'swap')
+      ? state.songUI.targetScene
+      : state.songUI.selectedScene;
+    const nextPlayhead = (state.isPlaying && previewScene === curScene) ? curStep : -1;
+    setGridPlayheadStep(panelRefs.gridRefs, nextPlayhead);
     return;
   }
 
@@ -1527,6 +1817,11 @@ export function updateAllHUD() {
     setTextById('deckSubTag', `${state.chordmatik.subMode} // ${ROOT_NOTES[state.chordmatik.rootIndex].name} ${scale.shortLabel}`);
   } else if (modeName === 'SEQ') {
     setTextById('deckSubTag', queuedStr ? `SCN ${sceneStr}→${queuedStr}` : `SCN ${sceneStr}/64`);
+  } else if (modeName === 'SONG') {
+    const blkCount = state.song?.blocks?.length || 0;
+    setTextById('deckSubTag', `${state.transportMode} // ${blkCount}B SONG`);
+  } else if (modeName === 'PROJECT') {
+    setTextById('deckSubTag', state.project?.dirty ? 'UNSAVED ●' : 'CLEAN');
   } else {
     setTextById('deckSubTag', `AUTO ${autoCount}/16`);
   }
@@ -1557,7 +1852,14 @@ export function updateAllHUD() {
     }
   }
 
-  setTextById('hudSceneLabel', queuedStr ? `SCN ${sceneStr} → ${queuedStr}` : `SCN ${sceneStr}/64`);
+  const hudSceneText = queuedStr
+    ? `SCN ${sceneStr} → ${queuedStr}`
+    : (state.transportMode === 'SONG' && state.song?.blocks?.length
+      ? `SONG ${(state.song.playingBlockIndex || 0) + 1}/${state.song.blocks.length} · S${sceneStr}`
+      : (state.transportMode === 'CHAIN'
+        ? `CHN ${(state.chain?.playingChainIndex || 0) + 1}/${state.chain?.scenes?.length || 1} · S${sceneStr}`
+        : `SCN ${sceneStr}/64`));
+  setTextById('hudSceneLabel', hudSceneText);
   setTextById('headerBpmDisplay', String(state.bpm));
   setTextById('headerBankPill', `BANK ${loadedStr}/19`);
 

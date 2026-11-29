@@ -329,16 +329,32 @@ export function cloneStepAutomationFields(rawStep, stepIndex = 0) {
 
 /**
  * Evaluates a track's continuous X/Y curve at loop-relative musical position `stepPos` in [0, 16)
- * using deterministic linear interpolation with seamless wraparound across 16 -> 0.
+ * using deterministic linear interpolation.
+ * - Default (`crossScene = false`): seamless circular wraparound across 16 -> 0 (LOOP mode).
+ * - Cross-scene (`crossScene = true`): interpolates smoothly across scene boundaries using
+ *   `prevTrackSteps` / `nextTrackSteps` when transitioning between distinct scenes in CHAIN/SONG.
  * Returns `{ x, y }` or `null` if the track has no recorded automation.
  */
-export function evaluateTrackAutomationAt(trackSteps, stepPos) {
+export function evaluateTrackAutomationAt(trackSteps, stepPos, {
+  prevTrackSteps = null,
+  nextTrackSteps = null,
+  crossScene = false
+} = {}) {
   const points = getTrackAutomationPoints(trackSteps);
-  return evaluatePointsAt(points, stepPos);
+  if (!crossScene) {
+    return evaluatePointsAt(points, stepPos);
+  }
+  const prevPts = prevTrackSteps && prevTrackSteps !== trackSteps
+    ? getTrackAutomationPoints(prevTrackSteps)
+    : null;
+  const nextPts = nextTrackSteps && nextTrackSteps !== trackSteps
+    ? getTrackAutomationPoints(nextTrackSteps)
+    : null;
+  return evaluatePointsCrossScene(points, stepPos, prevPts, nextPts);
 }
 
 /**
- * Evaluates a pre-flattened sorted point list at `stepPos` in [0, 16).
+ * Evaluates a pre-flattened sorted point list at `stepPos` in [0, 16) with circular wraparound.
  */
 export function evaluatePointsAt(points, stepPos) {
   const n = points.length;
@@ -390,19 +406,102 @@ export function evaluatePointsAt(points, stepPos) {
 }
 
 /**
+ * Evaluates a sorted point list in [0, 16] with optional previous/next scene boundary points
+ * for continuous cross-scene CHAIN / SONG playback without snapping back to current scene's step 0.
+ */
+export function evaluatePointsCrossScene(points, stepPos, prevPoints = null, nextPoints = null) {
+  const n = points.length;
+  if (n === 0) return null;
+
+  const clampedPos = Math.max(0, Math.min(AUTO_STEP_COUNT, Number(stepPos) || 0));
+
+  // Before first point in this scene
+  if (clampedPos <= points[0].pos) {
+    if (prevPoints && prevPoints.length > 0) {
+      const pA = prevPoints[prevPoints.length - 1];
+      const pB = points[0];
+      const span = (AUTO_STEP_COUNT - pA.pos) + pB.pos;
+      if (span > 1e-6) {
+        const elapsed = (AUTO_STEP_COUNT - pA.pos) + clampedPos;
+        const t = Math.max(0, Math.min(1, elapsed / span));
+        return {
+          x: pA.x + (pB.x - pA.x) * t,
+          y: pA.y + (pB.y - pA.y) * t
+        };
+      }
+    }
+    return { x: points[0].x, y: points[0].y };
+  }
+
+  // At or after last point in this scene
+  if (clampedPos >= points[n - 1].pos) {
+    if (nextPoints && nextPoints.length > 0) {
+      const pA = points[n - 1];
+      const pB = nextPoints[0];
+      const span = (AUTO_STEP_COUNT - pA.pos) + pB.pos;
+      if (span > 1e-6) {
+        const elapsed = clampedPos - pA.pos;
+        const t = Math.max(0, Math.min(1, elapsed / span));
+        return {
+          x: pA.x + (pB.x - pA.x) * t,
+          y: pA.y + (pB.y - pA.y) * t
+        };
+      }
+    }
+    return { x: points[n - 1].x, y: points[n - 1].y };
+  }
+
+  // Strictly interior segment [pA, pB]
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (points[mid].pos <= clampedPos) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  const pA = points[lo - 1];
+  const pB = points[lo];
+  const span = pB.pos - pA.pos;
+  if (span <= 1e-6) return { x: pB.x, y: pB.y };
+  const t = Math.max(0, Math.min(1, (clampedPos - pA.pos) / span));
+  return {
+    x: pA.x + (pB.x - pA.x) * t,
+    y: pA.y + (pB.y - pA.y) * t
+  };
+}
+
+/**
  * Extracts deterministic scheduling data for a lookahead window `[windowStart, windowEnd)`
  * within a single 16-step bar.
+ * Supports optional cross-scene continuity via `{ prevTrackSteps, nextTrackSteps, crossScene }`.
  * Returns `null` if the track has no automation; otherwise:
  * `{ startValue: { x, y }, points: [{ pos, x, y }, ...] }`.
  */
-export function getAutomationScheduleWindow(trackSteps, windowStart, windowEnd) {
+export function getAutomationScheduleWindow(trackSteps, windowStart, windowEnd, {
+  prevTrackSteps = null,
+  nextTrackSteps = null,
+  crossScene = false
+} = {}) {
   if (!trackHasAutomation(trackSteps)) return null;
   const allPoints = getTrackAutomationPoints(trackSteps);
   if (allPoints.length === 0) return null;
 
-  const startValue = evaluatePointsAt(allPoints, windowStart);
-  const windowPoints = [];
+  const isCross = Boolean(crossScene && (nextTrackSteps !== trackSteps || prevTrackSteps !== trackSteps));
+  const prevPts = isCross && prevTrackSteps && prevTrackSteps !== trackSteps
+    ? getTrackAutomationPoints(prevTrackSteps)
+    : null;
+  const nextPts = isCross && nextTrackSteps && nextTrackSteps !== trackSteps
+    ? getTrackAutomationPoints(nextTrackSteps)
+    : null;
 
+  const startValue = isCross
+    ? evaluatePointsCrossScene(allPoints, windowStart, prevPts, nextPts)
+    : evaluatePointsAt(allPoints, windowStart);
+
+  const windowPoints = [];
   for (let i = 0; i < allPoints.length; i++) {
     const p = allPoints[i];
     if (p.pos > windowStart + 1e-9 && p.pos <= windowEnd + 1e-9) {
@@ -410,10 +509,12 @@ export function getAutomationScheduleWindow(trackSteps, windowStart, windowEnd) 
     }
   }
 
-  // If the window reaches the bar boundary (16.0), include the exact wrap target at 16.0
-  // so the Web Audio ramp seamlessly arrives at step 0's value on the downbeat.
+  // If the window reaches the bar boundary (16.0), include the exact boundary target at 16.0
+  // so the Web Audio ramp seamlessly arrives at the next bar's downbeat value.
   if (windowEnd >= AUTO_STEP_COUNT - 1e-6) {
-    const endVal = evaluatePointsAt(allPoints, 0);
+    const endVal = isCross
+      ? evaluatePointsCrossScene(allPoints, AUTO_STEP_COUNT, prevPts, nextPts)
+      : evaluatePointsAt(allPoints, 0);
     if (endVal) {
       windowPoints.push({ pos: AUTO_STEP_COUNT, x: endVal.x, y: endVal.y });
     }

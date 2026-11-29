@@ -6,8 +6,15 @@
  * Left Display (via display.js) shows the 7x16 Scene Overview (live or queued),
  * Note Detail event list, Copy Scene source/destination preview & overwrite warnings.
  */
-import { state, DECK_MODES, ROOT_NOTES } from './state.js';
-import { audioCtxManager, playClick, sampleVoiceEngine, trackDspEngine, stopAllPerformanceAudio } from './audio.js';
+import { state, DECK_MODES, ROOT_NOTES, markProjectDirty } from './state.js';
+import {
+  audioCtxManager,
+  playClick,
+  scheduleMetronomeClick,
+  sampleVoiceEngine,
+  trackDspEngine,
+  stopAllPerformanceAudio
+} from './audio.js';
 import { updateAllHUD, updateVisualStepHUD } from './display.js';
 import {
   isTrackLiveOverridden,
@@ -19,6 +26,7 @@ import {
   SCENE_COUNT,
   STEP_COUNT,
   DEFAULT_EVENT_DURATION_STEPS,
+  MAX_DURATION_STEPS,
   getStepDurationSec,
   getSubStepOffset,
   formatMidiNote,
@@ -32,6 +40,7 @@ import {
   copyEntireScene
 } from './sequencer-model.js';
 import { createSequencerEngine } from './sequencer-engine.js';
+import { evaluateChainRecordingSafety, formatSceneCode } from './scene-song-model.js';
 
 const LONG_PRESS_MS = 380;
 
@@ -40,6 +49,7 @@ let mountedGridEl = null;
 let stepButtonPool = null;
 let lastRenderedPlayheadStep = -1;
 let sequencerGridDirty = true;
+let onExternalSyncCb = () => {};
 
 function formatSceneNum(idx) {
   return String(idx + 1).padStart(2, '0');
@@ -149,6 +159,7 @@ function handleStepClick(i) {
   );
 
   if (res.action === 'added' && res.event) {
+    markProjectDirty();
     const aud = auditionTrackEvent(state.activeTrack, res.event);
     if (!aud.triggered) {
       state.sequencerUI.feedbackText = aud.reason === 'TRACK_MUTED'
@@ -160,6 +171,7 @@ function handleStepClick(i) {
     renderSequencerGrid();
     updateAllHUD();
   } else if (res.action === 'removed') {
+    markProjectDirty();
     playClick(480);
     state.sequencerUI.feedbackText = `STEP ${String(i + 1).padStart(2, '0')} CLEARED`;
     renderSequencerGrid();
@@ -401,24 +413,64 @@ export const sequencerEngine = createSequencerEngine({
   voiceEngine: sampleVoiceEngine,
   trackDspEngine,
   isTrackLiveOverridden,
+  onScheduleMetronomeClick: (audioTime, isAccent) => {
+    scheduleMetronomeClick(audioTime, isAccent);
+  },
   onVisualStep: handleVisualStep,
   onSceneChanged: () => {
     renderSequencerGrid();
     if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
     if (state.sequencerUI.copyOverlayOpen) renderCopySceneOverlay();
     syncMutatorForActiveTrack();
+    onExternalSyncCb();
     updateAllHUD();
   },
   onRecordingUpdated: () => {
+    markProjectDirty();
     renderSequencerGrid();
     if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
+    onExternalSyncCb();
+    updateAllHUD();
+  },
+  onChainRecFinished: () => {
+    finalizeActiveMutateGesture({ handoff: true });
+    state.songUI.feedbackText = 'CHAIN REC COMPLETE · PLAY LOOPING CHAIN (SWITCH TRACK TO OVERDUB)';
+    state.songUI.feedbackTone = 'success';
+    updateTransportIndicators();
+    renderSequencerGrid();
+    onExternalSyncCb();
     updateAllHUD();
   },
   onTransportChanged: () => {
     updateTransportIndicators();
+    onExternalSyncCb();
     updateAllHUD();
   }
 });
+
+export function hideTransportChainAuthStrip() {
+  const strip = document.getElementById('transportChainAuthStrip');
+  if (strip) {
+    strip.classList.add('hidden');
+    strip.classList.remove('flex');
+  }
+}
+
+function showTransportChainAuthStrip(conflictScenes) {
+  const strip = document.getElementById('transportChainAuthStrip');
+  const msg = document.getElementById('transportChainAuthMsg');
+  const labels = conflictScenes.map(formatSceneCode).join(', ');
+  if (msg) {
+    msg.textContent = `T${state.activeTrack + 1} HAS DATA IN ${labels} — AUTH OVERDUB?`;
+  }
+  if (strip) {
+    strip.classList.remove('hidden');
+    strip.classList.add('flex');
+  }
+  state.songUI.feedbackText = `CHAIN REC GUARDED: T${state.activeTrack + 1} ALREADY HAS DATA IN ${labels}. TAP AUTH & REC OR PICK EMPTY SCENES.`;
+  state.songUI.feedbackTone = 'warn';
+  updateAllHUD();
+}
 
 export function updateQuantizeButtons() {
   const qOn = Boolean(state.quantizeEnabled);
@@ -435,8 +487,8 @@ export function updateQuantizeButtons() {
   if (trBtn) {
     const nextText = qOn ? 'Q:ON' : 'Q:OFF';
     const nextCls = qOn
-      ? 'px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 text-[9px] font-extrabold cursor-pointer'
-      : 'px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 text-[9px] font-extrabold cursor-pointer';
+      ? 'px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 text-[8.5px] font-extrabold cursor-pointer'
+      : 'px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 text-[8.5px] font-extrabold cursor-pointer';
     if (trBtn.textContent !== nextText) trBtn.textContent = nextText;
     if (trBtn.className !== nextCls) trBtn.className = nextCls;
   }
@@ -445,27 +497,66 @@ export function updateQuantizeButtons() {
 export function updateTransportIndicators() {
   const led = document.getElementById('transportLed');
   const lbl = document.getElementById('transportStatusLabel');
-  if (!led || !lbl) return;
-
-  let ledCls;
-  let lblText;
-  let lblCls;
-  if (state.isRecording) {
-    ledCls = 'w-2 h-2 rounded-full bg-red-500 rec-blink';
-    lblText = 'LIVE REC';
-    lblCls = 'font-bold text-red-400';
-  } else if (state.isPlaying) {
-    ledCls = 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
-    lblText = 'RUNNING';
-    lblCls = 'font-bold text-emerald-400';
-  } else {
-    ledCls = 'w-2 h-2 rounded-full bg-zinc-700';
-    lblText = 'STOPPED';
-    lblCls = 'font-bold text-zinc-400';
+  if (led && lbl) {
+    let ledCls;
+    let lblText;
+    let lblCls;
+    if (state.isPlaying && state.metronome?.countInActive) {
+      ledCls = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0';
+      lblText = `CNT ${(state.metronome.countInBeat || 0) + 1}/4`;
+      lblCls = 'font-bold text-amber-300 truncate';
+    } else if (state.isRecording) {
+      ledCls = 'w-2 h-2 rounded-full bg-red-500 rec-blink shrink-0';
+      lblText = state.transportMode === 'CHAIN' ? 'CHAIN REC' : 'LIVE REC';
+      lblCls = 'font-bold text-red-400 truncate';
+    } else if (state.isPlaying) {
+      ledCls = 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] shrink-0';
+      lblText = state.transportMode === 'SONG'
+        ? 'SONG PLAY'
+        : (state.transportMode === 'CHAIN' ? 'CHAIN PLAY' : 'RUNNING');
+      lblCls = 'font-bold text-emerald-400 truncate';
+    } else {
+      ledCls = 'w-2 h-2 rounded-full bg-zinc-700 shrink-0';
+      lblText = 'STOPPED';
+      lblCls = 'font-bold text-zinc-400 truncate';
+    }
+    if (led.className !== ledCls) led.className = ledCls;
+    if (lbl.textContent !== lblText) lbl.textContent = lblText;
+    if (lbl.className !== lblCls) lbl.className = lblCls;
   }
-  if (led.className !== ledCls) led.className = ledCls;
-  if (lbl.textContent !== lblText) lbl.textContent = lblText;
-  if (lbl.className !== lblCls) lbl.className = lblCls;
+
+  document.querySelectorAll('.tr-mode-btn').forEach((btn) => {
+    const active = btn.dataset.transportMode === state.transportMode;
+    const nextCls = active
+      ? 'tr-mode-btn px-1.5 py-0.5 rounded text-[8.5px] font-extrabold cursor-pointer bg-[#d93829] text-white'
+      : 'tr-mode-btn px-1.5 py-0.5 rounded text-[8.5px] font-extrabold cursor-pointer text-zinc-400 hover:text-white';
+    if (btn.className !== nextCls) btn.className = nextCls;
+  });
+
+  const clkBtn = document.getElementById('btnTransportMetronome');
+  if (clkBtn) {
+    const mode = state.metronome?.mode || 'OFF';
+    const nextText = `CLK:${mode}`;
+    const nextCls = mode === 'ON'
+      ? 'px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/70 text-emerald-300 text-[8.5px] font-extrabold cursor-pointer'
+      : (mode === 'REC'
+        ? 'px-1.5 py-0.5 rounded bg-red-500/25 border border-red-400/70 text-red-300 text-[8.5px] font-extrabold cursor-pointer'
+        : 'px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-600 text-zinc-400 text-[8.5px] font-extrabold cursor-pointer');
+    if (clkBtn.textContent !== nextText) clkBtn.textContent = nextText;
+    if (clkBtn.className !== nextCls) clkBtn.className = nextCls;
+  }
+
+  const cntBtn = document.getElementById('btnTransportCountIn');
+  if (cntBtn) {
+    const on = Boolean(state.metronome?.countIn);
+    const nextText = on ? 'CNT:1B' : 'CNT:OFF';
+    const nextCls = on
+      ? 'px-1.5 py-0.5 rounded bg-amber-400/25 border border-amber-300/80 text-amber-200 text-[8.5px] font-extrabold cursor-pointer'
+      : 'px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-600 text-zinc-400 text-[8.5px] font-extrabold cursor-pointer';
+    if (cntBtn.textContent !== nextText) cntBtn.textContent = nextText;
+    if (cntBtn.className !== nextCls) cntBtn.className = nextCls;
+  }
+
   updateQuantizeButtons();
 }
 
@@ -743,20 +834,124 @@ export function hasOpenSequencerOverlay() {
   return Boolean(state.sequencerUI.detailOpen || state.sequencerUI.copyOverlayOpen);
 }
 
-export function startTransport() {
-  sequencerEngine.start();
+export function startTransport({ modeOverride = null } = {}) {
+  hideTransportChainAuthStrip();
+  const targetMode = modeOverride || state.transportMode;
+  if (targetMode === 'SONG' && (!state.song?.blocks || state.song.blocks.length === 0)) {
+    state.songUI.feedbackText = 'SONG EMPTY — ADD SCENES IN 04. SONG / SCENE BEFORE PLAYING SONG';
+    state.songUI.feedbackTone = 'warn';
+    playClick(340);
+    updateAllHUD();
+    return false;
+  }
+  const ok = sequencerEngine.start({ record: false, modeOverride });
   renderSequencerGrid();
   updateTransportIndicators();
+  onExternalSyncCb();
   updateAllHUD();
+  return ok;
 }
 
 export function stopTransport(resetStep = true) {
+  hideTransportChainAuthStrip();
   finalizeActiveMutateGesture({ handoff: false });
   sequencerEngine.stop(resetStep);
   syncMutatorForActiveTrack();
   updateTransportIndicators();
   renderSequencerGrid();
+  onExternalSyncCb();
   updateAllHUD();
+}
+
+export function setTransportMode(mode) {
+  hideTransportChainAuthStrip();
+  const next = sequencerEngine.setTransportMode(mode);
+  playClick(860);
+  updateTransportIndicators();
+  renderSequencerGrid();
+  onExternalSyncCb();
+  updateAllHUD();
+  return next;
+}
+
+export function cycleMetronomeMode() {
+  const order = ['OFF', 'REC', 'ON'];
+  const cur = state.metronome?.mode || 'OFF';
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  sequencerEngine.setMetronomeMode(next);
+  markProjectDirty();
+  playClick(next === 'OFF' ? 520 : (next === 'REC' ? 920 : 1140));
+  updateTransportIndicators();
+  updateAllHUD();
+  return next;
+}
+
+export function toggleCountIn() {
+  const next = !state.metronome?.countIn;
+  sequencerEngine.setCountIn(next);
+  markProjectDirty();
+  playClick(next ? 1060 : 580);
+  updateTransportIndicators();
+  updateAllHUD();
+  return next;
+}
+
+/**
+ * Toggles Live REC with safe CHAIN overdub guard:
+ * - In SONG mode: switches cleanly to LOOP or informs user (recording happens in LOOP or CHAIN).
+ * - In CHAIN mode: verifies active-track conflicts before recording; if conflict exists and
+ *   `overdubAuthorized` is false (unless `forceAuth === true`), surfaces inline authorization strip
+ *   and never silently overwrites.
+ */
+export function requestLiveRecToggle({ forceAuth = false } = {}) {
+  const nextRec = !state.isRecording;
+  if (!nextRec) {
+    hideTransportChainAuthStrip();
+    finalizeActiveMutateGesture({ handoff: true });
+    sequencerEngine.setRecording(false);
+    playClick(520);
+    updateTransportIndicators();
+    renderSequencerGrid();
+    onExternalSyncCb();
+    updateAllHUD();
+    return false;
+  }
+
+  if (state.transportMode === 'SONG') {
+    state.songUI.feedbackText = 'SWITCH TO LOOP OR CHAIN MODE TO RECORD (SONG PLAYS ARRANGEMENT)';
+    state.songUI.feedbackTone = 'warn';
+    playClick(360);
+    updateAllHUD();
+    return false;
+  }
+
+  if (state.transportMode === 'CHAIN') {
+    if (forceAuth) {
+      state.chain.overdubAuthorized = true;
+    }
+    const safety = evaluateChainRecordingSafety(state, state.activeTrack);
+    if (!safety.valid) {
+      state.songUI.feedbackText = 'CHAIN EMPTY — SELECT CHAIN SCENES IN 04. SONG / SCENE';
+      state.songUI.feedbackTone = 'warn';
+      playClick(340);
+      updateAllHUD();
+      return false;
+    }
+    if (safety.needsAuth) {
+      playClick(380);
+      showTransportChainAuthStrip(safety.trackConflictScenes);
+      return false;
+    }
+  }
+
+  hideTransportChainAuthStrip();
+  sequencerEngine.setRecording(true);
+  playClick(1280);
+  updateTransportIndicators();
+  renderSequencerGrid();
+  onExternalSyncCb();
+  updateAllHUD();
+  return state.isRecording;
 }
 
 export function getSequencerClockPosition() {
@@ -773,6 +968,7 @@ export function resyncTrackDspAutomation(trackIndex = state.activeTrack) {
 
 export function toggleQuantize() {
   sequencerEngine.setQuantize(!state.quantizeEnabled);
+  markProjectDirty();
   playClick(state.quantizeEnabled ? 1020 : 680);
   updateQuantizeButtons();
   state.sequencerUI.feedbackText = state.quantizeEnabled
@@ -793,6 +989,8 @@ export function stepSceneSelection(delta) {
 
 export function updateSequencerBpm(newBpm) {
   const bpm = sequencerEngine.updateBpm(newBpm);
+  markProjectDirty();
+  onExternalSyncCb();
   updateAllHUD();
   return bpm;
 }
@@ -805,7 +1003,10 @@ export function recordLiveNoteOff(recordKey) {
   return sequencerEngine.recordNoteOff(recordKey);
 }
 
-export function initSequencer() {
+export function initSequencer({ onExternalSync } = {}) {
+  if (typeof onExternalSync === 'function') {
+    onExternalSyncCb = onExternalSync;
+  }
   // Quantize toggles (in SEQ-16 toolbar & persistent Right Transport bar)
   const seqQBtn = document.getElementById('btnSeqQuantize');
   if (seqQBtn) seqQBtn.addEventListener('click', toggleQuantize);
@@ -952,10 +1153,11 @@ export function initSequencer() {
     lenPlus.addEventListener('click', () => {
       const { sceneIdx, trackIdx, stepIdx, activeEvent } = getSelectedStepAndEvent();
       if (!activeEvent) return;
-      const stepDelta = activeEvent.durationSteps >= 2 ? 0.5 : 0.25;
+      const stepDelta = activeEvent.durationSteps >= 16 ? 2.0 : (activeEvent.durationSteps >= 2 ? 0.5 : 0.25);
       updateEventInStep(state.scenes[sceneIdx], trackIdx, stepIdx, activeEvent.id, {
-        durationSteps: Math.min(16, Math.round((activeEvent.durationSteps + stepDelta) * 100) / 100)
+        durationSteps: Math.min(MAX_DURATION_STEPS, Math.round((activeEvent.durationSteps + stepDelta) * 100) / 100)
       });
+      markProjectDirty();
       renderNoteDetailOverlay();
       updateAllHUD();
     });
@@ -984,6 +1186,7 @@ export function initSequencer() {
       }
     }
 
+    markProjectDirty();
     auditionTrackEvent(trackIdx, {
       midiNotes: [clampMidi(60 + rootSemi)],
       isChordGroup: false,
@@ -993,6 +1196,7 @@ export function initSequencer() {
     state.sequencerUI.feedbackText = `RANDOM PATTERN GENERATED ON TRK ${trackIdx + 1}`;
     renderSequencerGrid();
     if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
+    onExternalSyncCb();
     updateAllHUD();
   });
 
@@ -1039,8 +1243,10 @@ export function initSequencer() {
       const dest = state.sequencerUI.copyDestScene;
       const res = copyEntireScene(state.scenes, src, dest);
       if (res.copied) {
+        markProjectDirty();
         playClick(1120);
         state.sequencerUI.feedbackText = `COPIED ENTIRE SCN ${formatSceneNum(src)} → SCN ${formatSceneNum(dest)} (SOURCE PRESERVED)`;
+        onExternalSyncCb();
         closeCopySceneOverlay();
       }
     });
@@ -1055,13 +1261,42 @@ export function initSequencer() {
       st.active = false;
       st.midiNotes = null;
     });
+    markProjectDirty();
     state.sequencerUI.selectedEventId = null;
     playClick(380);
     state.sequencerUI.feedbackText = `CLEARED ALL STEPS ON TRK ${state.activeTrack + 1}`;
     renderSequencerGrid();
     if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
+    onExternalSyncCb();
     updateAllHUD();
   });
+
+  // Persistent Transport Mode (LOOP / CHAIN / SONG), Metronome & Count-In
+  document.querySelectorAll('.tr-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setTransportMode(btn.dataset.transportMode);
+    });
+  });
+
+  const clkBtn = document.getElementById('btnTransportMetronome');
+  if (clkBtn) clkBtn.addEventListener('click', cycleMetronomeMode);
+
+  const cntBtn = document.getElementById('btnTransportCountIn');
+  if (cntBtn) cntBtn.addEventListener('click', toggleCountIn);
+
+  const authChainBtn = document.getElementById('btnTransportAuthChain');
+  if (authChainBtn) {
+    authChainBtn.addEventListener('click', () => {
+      requestLiveRecToggle({ forceAuth: true });
+    });
+  }
+  const cancelAuthBtn = document.getElementById('btnTransportCancelAuth');
+  if (cancelAuthBtn) {
+    cancelAuthBtn.addEventListener('click', () => {
+      hideTransportChainAuthStrip();
+      playClick(460);
+    });
+  }
 
   // Transport Controls (Right Performance Console)
   document.getElementById('btnPlay').addEventListener('click', () => {
@@ -1075,15 +1310,7 @@ export function initSequencer() {
   });
 
   document.getElementById('btnLiveRec').addEventListener('click', () => {
-    const nextRec = !state.isRecording;
-    if (!nextRec) {
-      finalizeActiveMutateGesture({ handoff: true });
-    }
-    sequencerEngine.setRecording(nextRec);
-    playClick(state.isRecording ? 1280 : 520);
-    updateTransportIndicators();
-    renderSequencerGrid();
-    updateAllHUD();
+    requestLiveRecToggle();
   });
 
   showDockView('seqDockDefault');

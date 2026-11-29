@@ -135,3 +135,29 @@ test('js/mutate.js and js/chordmatik.js avoid full updateAllHUD() storms on cont
   assert.match(chordmatikJs, /\bsyncLiveChordVoicing\s*\(/, 'ChordMatiK pad trigger must use lightweight syncLiveChordVoicing');
 });
 
+test('Six peer-level full pages exist in exact approved order on RIGHT CONTROL SURFACE with global transport & metronome', () => {
+  const rightBlock = extractBlock(indexHtml, '<main id="rightControlColumn"', '</main>');
+
+  // Verify exact tab order in DOM: SAMPLER, CHORDMATIK, SEQ, SONG, MUTATE, PROJECT
+  const tabModes = [...rightBlock.matchAll(/role="tab"\s+data-mode="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(tabModes, ['SAMPLER', 'CHORDMATIK', 'SEQ', 'SONG', 'MUTATE', 'PROJECT']);
+
+  // Verify dedicated full deck panels exist for all 6 pages
+  for (const mode of ['SAMPLER', 'CHORDMATIK', 'SEQ', 'SONG', 'MUTATE', 'PROJECT']) {
+    assert.match(rightBlock, new RegExp(`id="deck-${mode}"`), `Missing dedicated deck panel #deck-${mode}`);
+  }
+
+  // Verify SONG / SCENE, PROJECT, Metronome/Count-In, and Transport mode controls reside strictly on the right
+  for (const id of [
+    'btnSongUndo', 'songSceneBankBar', 'songScenePadGrid', 'songArrangeGrid',
+    'btnScnCopy', 'btnScnDuplicate', 'btnScnMove', 'btnScnSwap', 'btnScnInsert', 'btnScnClear',
+    'btnChainPlayNow', 'btnChainRecNow', 'btnSongLoopToggle', 'btnSongPlayNow',
+    'projectNameInput', 'btnProjNew', 'btnProjSave', 'btnProjSaveAs',
+    'btnProjImportMmt', 'btnProjExportMmt', 'btnProjExportWav', 'projectSavedList',
+    'btnTransportMetronome', 'btnTransportCountIn', 'transportChainAuthStrip'
+  ]) {
+    assert.match(rightBlock, new RegExp(`id="${id}"`), `Right control surface missing #${id}`);
+  }
+});
+
+

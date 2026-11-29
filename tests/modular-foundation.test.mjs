@@ -92,7 +92,7 @@ test('entry point moved to index.html and all local CSS/JS references exist', ()
 test('ES module dependency graph under js/ has valid imports and zero circular dependencies', () => {
   const jsDir = path.join(REPO_ROOT, 'js');
   const jsFiles = listFiles(jsDir, '.js');
-  assert.equal(jsFiles.length, 18, 'Expected 18 ES modules under js/ (12 PR03 + 2 PR04 + 2 PR05 + 2 PR06)');
+  assert.equal(jsFiles.length, 26, 'Expected 26 ES modules under js/ (18 PR02-PR06 + 8 Scene/Song/Project)');
 
   const cmSource = fs.readFileSync(path.join(jsDir, 'chordmatik.js'), 'utf8');
   assert.doesNotMatch(cmSource, /playMutatedVoice|createOscillator/, 'ChordMatiK must never use legacy oscillator playback');
@@ -295,8 +295,8 @@ test('PR02 sample-decoder, sample-recorder, and sample-preview error/stop semant
   ]);
 });
 
-test('PR03 state factory preserves 4 modes, 64 scenes x 7 tracks x 16 steps, and automation helpers', () => {
-  assert.deepEqual(DECK_MODES, ['SAMPLER', 'CHORDMATIK', 'SEQ', 'MUTATE']);
+test('State factory preserves 6 peer-level modes in exact order, 64 scenes x 7 tracks x 16 steps, and automation helpers', () => {
+  assert.deepEqual(DECK_MODES, ['SAMPLER', 'CHORDMATIK', 'SEQ', 'SONG', 'MUTATE', 'PROJECT']);
   const s = createInitialState();
   assert.equal(s.scenes.length, 64);
   assert.equal(s.scenes[0].length, 7);

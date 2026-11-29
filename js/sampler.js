@@ -6,7 +6,7 @@
  * Left Display (via display.js) shows slot metadata, waveform, recording timer,
  * decoding status, track assignment map, destructive warnings, and feedback.
  */
-import { state, getLoadedCount } from './state.js';
+import { state, getLoadedCount, markProjectDirty } from './state.js';
 import {
   formatSlotNumber,
   formatDuration,
@@ -340,6 +340,7 @@ export function openSamplerOverlay(mode, slotIdx) {
           const res = assignSlotToTrack(state.soundbank, state.tracks, slotIdx, trkIdx);
           closeSamplerOverlay();
           if (res.assigned) {
+            markProjectDirty();
             if (res.replaced) {
               sampleVoiceEngine.stopTrack(trkIdx);
             }
@@ -389,6 +390,7 @@ function finishSampleAcquisition(slotIdx, decodedPayload, displayName) {
     }
   );
 
+  markProjectDirty();
   state.selectedSlot = slotIdx;
   state.visualPulse = 0.85;
   state.samplerUI.overlayMode = null;
@@ -711,6 +713,7 @@ export function initSampler({ onTracksChanged } = {}) {
       sampleVoiceEngine.stopTrack(trackIdx);
     }
     if (res.cleared) {
+      markProjectDirty();
       const trackMsg = res.unassignedTracks.length > 0
         ? ` (unassigned ${res.unassignedTracks.map(t => `T${t + 1}`).join(', ')})`
         : '';
