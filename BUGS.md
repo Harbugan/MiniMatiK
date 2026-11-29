@@ -1,7 +1,7 @@
 # Bugs and QA
 
 ## Status
-PR02 (#1), PR03 (#2), PR04 (#4), PR05 (#8), and Display & Control UX Retrofit (#12) are all merged to `main` and accepted after physical iPad Safari QA. Automated Node unit/integration tests (`node --test tests/*.mjs`, 32 tests) pass on `main`.
+PR02 (#1), PR03 (#2), PR04 (#4), PR05 (#8), Display & Control UX Retrofit (#12), and PR06 Mutator (#15) are all merged to `main` and accepted after physical iPad Safari QA. PR #15 reports 39/39 automated tests passing; these results are from the PR report, not rerun during this documentation update.
 
 ## Verified on `main` (PR02–PR05 & PR #12)
 - **PR02 & PR03:** 19 soundbank slots start empty (`00/19`), real file import and microphone capture (`Tap Record` / `Tap Stop`) decode into in-memory `AudioBuffer`s, explicit `PREVIEW` / `STOP`, hybrid auto-assignment (empty active track only), manual `ASSIGN → T1–T7`, destructive `CLR` confirmation, modular `index.html` + `styles/*.css` + `js/*.js`, and NordicWay FTPS deployment.
@@ -9,8 +9,13 @@ PR02 (#1), PR03 (#2), PR04 (#4), PR05 (#8), and Display & Control UX Retrofit (#
 - **PR05 (Real Sample Sequencer):** Web Audio `currentTime` lookahead scheduling (`js/sequencer-engine.js`, `js/sequencer-model.js`), zero legacy `playMutatedVoice` or `setInterval`, live `Q ON/OFF` overdub across loop boundaries, multi-event steps with Note Detail editing, Gate duration / One-shot playback, live BPM changes without restarting from step 1, next-bar queued scene switching, and whole-scene copy with overwrite protection. Physical iPad QA: 23/23 PASS, 0 FAIL.
 - **PR #12 (Display & Control UX Retrofit):** Strictly non-interactive Left Display (`SEE & UNDERSTAND`) and Right-Only Control Surface (`TOUCH & PLAY`), including relocated X/Y Mutator joystick, right-side Note Detail & Scene Copy controls, and stabilized DOM updates during playback/drag.
 
+## Open — deferred: Cold-start sluggishness during first sample acquisition (reported 2026-11-29)
+- **Observed on physical iPad Safari after PR #15:** The UI feels very heavy during the first sample imports or microphone recordings into a fresh bank; after a few minutes it becomes responsive. Owner reports other functionality, particularly Mutator, feels great.
+- **Status:** OPEN / DEFERRED by owner; not a current merge blocker. Root cause unknown; do not label as confirmed AudioContext, waveform or rendering defect without profiling.
+- **Future investigation:** Compare first import vs first microphone capture, instrument main-thread responsiveness, audio initialization, decoding/waveform work, render churn and memory/GC. Profile on physical iPad; preserve sample integrity and playback timing. No implementation authorized.
+
 ## Known gaps & upcoming work
-- **Mutator DSP & continuous automation (PR06):** Design approved 2026-11-29 but not implemented: X Filter / Y Drive-Bitcrush, per-track DSP, continuous touch-write automation and passive PS1 radar. Existing step-level X/Y does not yet modulate Web Audio.
+- **Mutator DSP & continuous automation (PR06):** Implemented in merged PR #15; owner reports positive physical iPad testing, particularly Mutator. Cold-start acquisition performance remains open above.
 - **No project persistence (PR07):** Imported/recorded soundbank samples, scenes, and automation live in memory only and reset on page reload.
 - **Fixed sample pitch reference & missing Sample Editing:** Playback currently uses Tape playback-rate transposition anchored at `C4` (`MIDI 60`). User root-key calibration, true time-preserving Stretch DSP, and non-destructive Sample Editing (`TRIM`, `PITCH`, `VOLUME`, `REVERSE`) remain future tasks.
 - **Song Mode / scene arrangement:** Scene looping and next-bar switching are implemented; multi-scene chaining/arrangement remains pending design.

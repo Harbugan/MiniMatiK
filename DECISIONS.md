@@ -161,4 +161,4 @@ The supplied HTML fills empty slots with predefined labels and plays oscillators
 - Keep SPRING (return to center) and HOLD (latch last live position). Replay must remain authoritative outside live gesture overrides; record SPRING return when recording.
 - Left display shows a lively PS1 radar and effect feedback but is strictly non-interactive. All actions remain on the right.
 - Performance and sequencer step-editing responsiveness are explicit PR06 regression gates following earlier PR12 observations.
-- Design/contract approved; implementation and merge are not authorized. Contract: `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`.
+- Implemented in merged PR #15; owner reports positive physical iPad QA. Cold-start sample import/record sluggishness is accepted as deferred follow-up, not resolved. Contract: `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`.
