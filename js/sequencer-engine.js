@@ -1,15 +1,20 @@
 /**
- * MiniMatik — PR05 Web Audio-Clock Lookahead Sequencer & Live Overdub Engine
+ * MiniMatik — Web Audio-Clock Lookahead Sequencer, Metronome, CHAIN & SONG Engine
  *
  * Pure, DOM-free scheduler driven strictly by AudioContext.currentTime.
  * Shares PR04's sampleVoiceEngine (no parallel voice manager, no oscillator fallback).
  *
  * Capabilities:
  * - Deterministic lookahead scheduling independent of DOM / Canvas frame rate
- * - Q ON (nearest 16th) / Q OFF (exact sub-step offset) live recording
- * - Continuous overdub across step 16 -> 1 loop boundaries
- * - Note-on / note-off duration capture (including notes held across bar boundaries)
- * - Next-bar queued scene switching while playing; immediate switch while stopped
+ * - Metronome OFF / REC / ON + optional 1-bar count-in on the Web Audio clock
+ *   (delegates utility click synthesis to injected callback; never in soundbank/WAV)
+ * - Three transport playback scopes:
+ *     * LOOP  : single-scene 16-step loop + next-bar queued scene switching
+ *     * CHAIN : fixed sequence of scenes; continuous multi-scene recording that
+ *               stops REC at final bar and loops PLAY seamlessly; safe overdub
+ *     * SONG  : reference-based Song Arrangement with LOOP SONG / STOP AT END
+ * - Multi-scene sustained Gate note durations (up to 256 steps) & Q ON/OFF overdub
+ * - Cross-scene continuous per-track X/Y Mutator automation replay
  * - Glitch-free live BPM changes without restarting from step 1
  */
 import {
@@ -37,25 +42,34 @@ export const SEQ_LOOKAHEAD_SEC = 0.08;
 export const SEQ_SCHEDULER_INTERVAL_MS = 20;
 export const SEQ_START_LEAD_SEC = 0.005;
 
+const METRONOME_BEAT_STEPS = [0, 4, 8, 12];
+
 export function createSequencerEngine({
   state,
   audioCtxManager,
   voiceEngine,
   trackDspEngine = null,
   isTrackLiveOverridden = () => false,
+  onScheduleMetronomeClick = () => {},
   setInterval: setIntervalFn = (fn, ms) => setInterval(fn, ms),
   clearInterval: clearIntervalFn = (id) => clearInterval(id),
   onVisualStep = () => {},
   onSceneChanged = () => {},
   onRecordingUpdated = () => {},
+  onChainRecFinished = () => {},
   onTransportChanged = () => {}
 }) {
   let timerId = null;
-  let currentBar = null; // { barIndex, startTime, endTime, stepDur, sceneIndex }
+  let currentBar = null; // { barIndex, startTime, endTime, stepDur, sceneIndex, isCountIn, mode, chainIndex, songBlockIndex, prevSceneIndex, nextSceneIndex, isFinalChainRecBar, stopAfterBar }
   let prevBar = null;
   let cursorStep = 0;    // Next unscheduled step position [0, 16] in currentBar
   let lastVisualStep = -1;
   let lastVisualBar = -1;
+  let lastAudibleCountIn = false;
+  let chainRecAutoStopScheduled = false;
+  let chainRecAutoStopTime = null;
+  let songEndScheduled = false;
+  let songEndTime = null;
   const trackAutoReplayActive = new Array(TRACK_COUNT).fill(false);
 
   // Active live-recorded note handles keyed by pointerId / key id
@@ -86,6 +100,24 @@ export function createSequencerEngine({
     }
   }
 
+  function getTransportMode() {
+    const m = state.transportMode;
+    return (m === 'CHAIN' || m === 'SONG') ? m : 'LOOP';
+  }
+
+  function getChainList() {
+    const list = state.chain?.scenes;
+    if (Array.isArray(list) && list.length > 0) {
+      return list;
+    }
+    return [state.currentScene || 0];
+  }
+
+  function getSongBlocks() {
+    const blocks = state.song?.blocks;
+    return Array.isArray(blocks) ? blocks : [];
+  }
+
   function getAudibleBarAt(now) {
     if (!currentBar) return null;
     if (prevBar && now < currentBar.startTime) {
@@ -100,17 +132,28 @@ export function createSequencerEngine({
       return {
         barIndex: 0,
         stepPos: state.currentStep || 0,
+        totalSteps: state.currentStep || 0,
         sceneIndex: state.currentScene,
-        stepDur: getStepDurationSec(state.bpm)
+        stepDur: getStepDurationSec(state.bpm),
+        isCountIn: false,
+        mode: getTransportMode(),
+        chainIndex: state.chain?.playingChainIndex || 0,
+        songBlockIndex: state.song?.playingBlockIndex || 0
       };
     }
     const rawPos = (now - bar.startTime) / bar.stepDur;
     const stepPos = Math.max(0, Math.min(STEP_COUNT - 1e-6, rawPos));
+    const totalSteps = bar.isCountIn ? -STEP_COUNT + stepPos : (bar.barIndex * STEP_COUNT + stepPos);
     return {
       barIndex: bar.barIndex,
       stepPos,
+      totalSteps,
       sceneIndex: bar.sceneIndex,
-      stepDur: bar.stepDur
+      stepDur: bar.stepDur,
+      isCountIn: Boolean(bar.isCountIn),
+      mode: bar.mode,
+      chainIndex: bar.chainIndex,
+      songBlockIndex: bar.songBlockIndex
     };
   }
 
@@ -122,8 +165,82 @@ export function createSequencerEngine({
     return entry ? { x: entry.x || 0, y: entry.y || 0 } : { x: 0, y: 0 };
   }
 
+  function getBarNeighborScenes(mode, sceneIndex, chainIndex, songBlockIndex) {
+    if (mode === 'CHAIN') {
+      const chain = getChainList();
+      const len = chain.length;
+      const prevIdx = (chainIndex - 1 + len) % len;
+      const nextIdx = (chainIndex + 1) % len;
+      return {
+        prevSceneIndex: chain[prevIdx],
+        nextSceneIndex: chain[nextIdx],
+        crossScene: len > 1
+      };
+    }
+    if (mode === 'SONG') {
+      const blocks = getSongBlocks();
+      const len = blocks.length;
+      if (len <= 1) {
+        return { prevSceneIndex: sceneIndex, nextSceneIndex: sceneIndex, crossScene: false };
+      }
+      const loopSong = Boolean(state.song?.loopSong ?? true);
+      const prevSceneIndex = songBlockIndex > 0
+        ? blocks[songBlockIndex - 1].sceneIndex
+        : (loopSong ? blocks[len - 1].sceneIndex : null);
+      const nextSceneIndex = songBlockIndex + 1 < len
+        ? blocks[songBlockIndex + 1].sceneIndex
+        : (loopSong ? blocks[0].sceneIndex : null);
+      return {
+        prevSceneIndex,
+        nextSceneIndex,
+        crossScene: true
+      };
+    }
+    return {
+      prevSceneIndex: sceneIndex,
+      nextSceneIndex: sceneIndex,
+      crossScene: false
+    };
+  }
+
+  function getBarAutomationContext(bar, trackIndex) {
+    if (!bar || !bar.crossScene) {
+      return { prevTrackSteps: null, nextTrackSteps: null, crossScene: false };
+    }
+    const prevTrackSteps = (bar.prevSceneIndex !== null && bar.prevSceneIndex !== undefined)
+      ? state.scenes[bar.prevSceneIndex]?.[trackIndex] || null
+      : null;
+    const nextTrackSteps = (bar.nextSceneIndex !== null && bar.nextSceneIndex !== undefined)
+      ? state.scenes[bar.nextSceneIndex]?.[trackIndex] || null
+      : null;
+    return { prevTrackSteps, nextTrackSteps, crossScene: true };
+  }
+
+  function shouldPlayMetronomeForBar(bar) {
+    if (!bar) return false;
+    if (bar.isCountIn) return true;
+    const mode = state.metronome?.mode || 'OFF';
+    if (mode === 'ON') return true;
+    if (mode === 'REC') {
+      const recActiveForBar = state.isRecording && !(chainRecAutoStopScheduled && bar.startTime >= (chainRecAutoStopTime - 1e-6));
+      return Boolean(recActiveForBar);
+    }
+    return false;
+  }
+
+  function scheduleMetronomeWindow(bar, windowStart, windowEnd) {
+    if (!shouldPlayMetronomeForBar(bar)) return;
+    for (let beat = 0; beat < METRONOME_BEAT_STEPS.length; beat++) {
+      const beatStep = METRONOME_BEAT_STEPS[beat];
+      if (beatStep >= windowStart && beatStep < windowEnd) {
+        const audioTime = bar.startTime + beatStep * bar.stepDur;
+        onScheduleMetronomeClick(audioTime, beat === 0, beat, Boolean(bar.isCountIn));
+      }
+    }
+  }
+
   function scheduleTrackAutomationWindow(bar, trackIndex, windowStart, windowEnd) {
-    if (!trackDspEngine || !bar) return;
+    if (!trackDspEngine || !bar || bar.isCountIn) return;
     if (isTrackLiveOverridden(trackIndex)) {
       trackAutoReplayActive[trackIndex] = false;
       return;
@@ -133,7 +250,8 @@ export function createSequencerEngine({
     const trackSteps = scene?.[trackIndex];
     if (!trackSteps) return;
 
-    const win = getAutomationScheduleWindow(trackSteps, windowStart, windowEnd);
+    const autoCtx = getBarAutomationContext(bar, trackIndex);
+    const win = getAutomationScheduleWindow(trackSteps, windowStart, windowEnd, autoCtx);
     const startAudioTime = bar.startTime + windowStart * bar.stepDur;
 
     if (!win) {
@@ -166,6 +284,12 @@ export function createSequencerEngine({
   }
 
   function scheduleWindowInBar(bar, windowStart, windowEnd) {
+    // 1. Utility Metronome click (OFF / REC / ON / 1-bar Count-In)
+    scheduleMetronomeWindow(bar, windowStart, windowEnd);
+
+    // During 1-bar count-in, do not trigger sequencer notes or DSP curves yet
+    if (bar.isCountIn) return;
+
     const scene = state.scenes[bar.sceneIndex];
     if (!scene) return;
 
@@ -236,17 +360,169 @@ export function createSequencerEngine({
     }
   }
 
+  function createBarDescriptor({
+    barIndex,
+    startTime,
+    stepDur,
+    sceneIndex,
+    isCountIn = false,
+    mode = 'LOOP',
+    chainIndex = 0,
+    songBlockIndex = 0
+  }) {
+    const neighbors = isCountIn
+      ? { prevSceneIndex: null, nextSceneIndex: sceneIndex, crossScene: false }
+      : getBarNeighborScenes(mode, sceneIndex, chainIndex, songBlockIndex);
+
+    return {
+      barIndex,
+      startTime,
+      endTime: startTime + STEP_COUNT * stepDur,
+      stepDur,
+      sceneIndex,
+      isCountIn,
+      mode,
+      chainIndex,
+      songBlockIndex,
+      prevSceneIndex: neighbors.prevSceneIndex,
+      nextSceneIndex: neighbors.nextSceneIndex,
+      crossScene: neighbors.crossScene
+    };
+  }
+
+  function buildNextBar(bar) {
+    const nextStepDur = getStepDurationSec(state.bpm);
+    const nextStart = bar.endTime;
+
+    // Transition out of 1-bar Count-In directly into Bar 0!
+    if (bar.isCountIn) {
+      return createBarDescriptor({
+        barIndex: 0,
+        startTime: nextStart,
+        stepDur: nextStepDur,
+        sceneIndex: bar.sceneIndex,
+        isCountIn: false,
+        mode: bar.mode,
+        chainIndex: bar.chainIndex,
+        songBlockIndex: bar.songBlockIndex
+      });
+    }
+
+    if (bar.mode === 'CHAIN') {
+      const chain = getChainList();
+      const atFinalChainBar = bar.chainIndex >= chain.length - 1;
+      if (atFinalChainBar && state.isRecording && !chainRecAutoStopScheduled) {
+        // Schedule REC auto-stop at exact end of final chain bar; PLAY continues looping!
+        chainRecAutoStopScheduled = true;
+        chainRecAutoStopTime = nextStart;
+      }
+      const nextChainIndex = (bar.chainIndex + 1) % chain.length;
+      const nextScene = chain[nextChainIndex];
+      return createBarDescriptor({
+        barIndex: bar.barIndex + 1,
+        startTime: nextStart,
+        stepDur: nextStepDur,
+        sceneIndex: nextScene,
+        isCountIn: false,
+        mode: 'CHAIN',
+        chainIndex: nextChainIndex,
+        songBlockIndex: 0
+      });
+    }
+
+    if (bar.mode === 'SONG') {
+      const blocks = getSongBlocks();
+      if (blocks.length === 0) {
+        songEndScheduled = true;
+        songEndTime = nextStart;
+        return null;
+      }
+      const nextBlockIdx = bar.songBlockIndex + 1;
+      if (nextBlockIdx >= blocks.length) {
+        if (state.song?.loopSong) {
+          return createBarDescriptor({
+            barIndex: bar.barIndex + 1,
+            startTime: nextStart,
+            stepDur: nextStepDur,
+            sceneIndex: blocks[0].sceneIndex,
+            isCountIn: false,
+            mode: 'SONG',
+            chainIndex: 0,
+            songBlockIndex: 0
+          });
+        }
+        // STOP AT END: do not schedule another bar
+        songEndScheduled = true;
+        songEndTime = nextStart;
+        return null;
+      }
+      return createBarDescriptor({
+        barIndex: bar.barIndex + 1,
+        startTime: nextStart,
+        stepDur: nextStepDur,
+        sceneIndex: blocks[nextBlockIdx].sceneIndex,
+        isCountIn: false,
+        mode: 'SONG',
+        chainIndex: 0,
+        songBlockIndex: nextBlockIdx
+      });
+    }
+
+    // LOOP mode: existing PR05/PR06 single-scene behavior with next-bar queuedScene
+    let nextScene = bar.sceneIndex;
+    if (state.queuedScene !== null && Number.isInteger(state.queuedScene)) {
+      nextScene = ((state.queuedScene % SCENE_COUNT) + SCENE_COUNT) % SCENE_COUNT;
+      state.queuedScene = null;
+      if (typeof voiceEngine.cancelFutureVoices === 'function') {
+        voiceEngine.cancelFutureVoices(bar.endTime, { source: 'sequencer' });
+      }
+      if (trackDspEngine && typeof trackDspEngine.cancelFutureAutomation === 'function') {
+        trackDspEngine.cancelFutureAutomation(bar.endTime);
+      }
+    }
+
+    return createBarDescriptor({
+      barIndex: bar.barIndex + 1,
+      startTime: nextStart,
+      stepDur: nextStepDur,
+      sceneIndex: nextScene,
+      isCountIn: false,
+      mode: 'LOOP',
+      chainIndex: 0,
+      songBlockIndex: 0
+    });
+  }
+
   function tick() {
     if (!state.isPlaying || !currentBar) return;
 
     const now = getAudioTime();
     if (now === null) return;
 
+    // Handle STOP AT END in SONG mode once audible clock reaches song end
+    if (songEndScheduled && songEndTime !== null && now >= songEndTime - 1e-4) {
+      stop(true);
+      return;
+    }
+
+    // Handle CHAIN REC auto-stop at the exact audible end of final chain bar (PLAY continues looping!)
+    if (chainRecAutoStopScheduled && chainRecAutoStopTime !== null && now >= chainRecAutoStopTime - 1e-4) {
+      chainRecAutoStopScheduled = false;
+      chainRecAutoStopTime = null;
+      finalizeAllActiveRecordings(now);
+      if (state.isRecording) {
+        state.isRecording = false;
+        onChainRecFinished();
+        onTransportChanged({ isPlaying: state.isPlaying, isRecording: false });
+      }
+    }
+
     const horizon = now + SEQ_LOOKAHEAD_SEC;
 
     // 1. Schedule all events in [cursorStep, horizon] across bar boundaries
     let guard = 0;
     while (guard++ < 8) {
+      if (songEndScheduled) break;
       const nextCursorTime = currentBar.startTime + cursorStep * currentBar.stepDur;
       if (nextCursorTime > horizon + 1e-9) {
         break;
@@ -267,46 +543,46 @@ export function createSequencerEngine({
 
       // Check if lookahead has reached/crossed the end of this 16-step bar
       if (horizon >= currentBar.endTime - 1e-9 && cursorStep >= STEP_COUNT - 1e-9) {
-        let nextScene = currentBar.sceneIndex;
-        if (state.queuedScene !== null && Number.isInteger(state.queuedScene)) {
-          nextScene = ((state.queuedScene % SCENE_COUNT) + SCENE_COUNT) % SCENE_COUNT;
-          state.queuedScene = null;
-          // Cancel any future outgoing sequencer voices & DSP automation at/after bar boundary
-          // without cancelling already sounding One-shots or already started Gate voices.
-          if (typeof voiceEngine.cancelFutureVoices === 'function') {
-            voiceEngine.cancelFutureVoices(currentBar.endTime, { source: 'sequencer' });
-          }
-          if (trackDspEngine && typeof trackDspEngine.cancelFutureAutomation === 'function') {
-            trackDspEngine.cancelFutureAutomation(currentBar.endTime);
-          }
+        const nextBar = buildNextBar(currentBar);
+        if (!nextBar) {
+          break;
         }
-
         prevBar = currentBar;
-        const nextStepDur = getStepDurationSec(state.bpm);
-        const nextStart = currentBar.endTime;
-        currentBar = {
-          barIndex: currentBar.barIndex + 1,
-          startTime: nextStart,
-          endTime: nextStart + STEP_COUNT * nextStepDur,
-          stepDur: nextStepDur,
-          sceneIndex: nextScene
-        };
+        currentBar = nextBar;
         cursorStep = 0;
       } else {
         break;
       }
     }
 
-    // 2. Sync audible visual playhead and audible scene indicator to `now` (not lookahead!)
+    // 2. Sync audible visual playhead, count-in state, chain/song position & scene indicator to `now`
     const audibleBar = getAudibleBarAt(now);
     if (audibleBar) {
-      if (state.currentScene !== audibleBar.sceneIndex) {
-        state.currentScene = audibleBar.sceneIndex;
-        onSceneChanged(audibleBar.sceneIndex);
-      }
-
+      const isCountInNow = Boolean(audibleBar.isCountIn);
       const rawStep = Math.floor((now - audibleBar.startTime) / audibleBar.stepDur);
       const audibleStep = Math.max(0, Math.min(STEP_COUNT - 1, rawStep));
+
+      if (state.metronome) {
+        state.metronome.countInActive = isCountInNow;
+        state.metronome.countInBeat = isCountInNow ? Math.floor(audibleStep / 4) : 0;
+      }
+
+      if (audibleBar.mode === 'CHAIN' && state.chain) {
+        state.chain.playingChainIndex = audibleBar.chainIndex;
+      } else if (audibleBar.mode === 'SONG' && state.song) {
+        state.song.playingBlockIndex = audibleBar.songBlockIndex;
+      }
+
+      const sceneChanged = state.currentScene !== audibleBar.sceneIndex;
+      const exitedCountIn = lastAudibleCountIn && !isCountInNow;
+      lastAudibleCountIn = isCountInNow;
+
+      if (sceneChanged) {
+        state.currentScene = audibleBar.sceneIndex;
+        onSceneChanged(audibleBar.sceneIndex);
+      } else if (exitedCountIn) {
+        onTransportChanged({ isPlaying: state.isPlaying, isRecording: state.isRecording });
+      }
 
       if (audibleStep !== lastVisualStep || audibleBar.barIndex !== lastVisualBar) {
         lastVisualStep = audibleStep;
@@ -315,36 +591,80 @@ export function createSequencerEngine({
         onVisualStep({
           stepIndex: audibleStep,
           sceneIndex: audibleBar.sceneIndex,
-          barIndex: audibleBar.barIndex
+          barIndex: audibleBar.barIndex,
+          isCountIn: isCountInNow,
+          countInBeat: isCountInNow ? Math.floor(audibleStep / 4) : 0
         });
       }
     }
   }
 
-  function start() {
+  function start({ record = false, modeOverride = null } = {}) {
     stop(false);
+    const mode = modeOverride || getTransportMode();
+    if (mode === 'SONG') {
+      const blocks = getSongBlocks();
+      if (blocks.length === 0) {
+        return false;
+      }
+    }
+
     const ctx = ensureRunningContext();
     const now = ctx ? (ctx.currentTime || 0) : 0;
     const stepDur = getStepDurationSec(state.bpm);
     const startTime = now + SEQ_START_LEAD_SEC;
 
+    let initialScene = state.currentScene;
+    let initialChainIndex = 0;
+    let initialSongBlockIndex = 0;
+
+    if (mode === 'CHAIN') {
+      const chain = getChainList();
+      initialScene = chain[0];
+      initialChainIndex = 0;
+      state.currentScene = initialScene;
+      if (state.chain) state.chain.playingChainIndex = 0;
+    } else if (mode === 'SONG') {
+      const blocks = getSongBlocks();
+      initialScene = blocks[0].sceneIndex;
+      initialSongBlockIndex = 0;
+      state.currentScene = initialScene;
+      if (state.song) state.song.playingBlockIndex = 0;
+    }
+
+    const useCountIn = Boolean(record && state.metronome?.countIn);
+
     state.isPlaying = true;
+    state.isRecording = Boolean(record);
     state.currentStep = 0;
     lastVisualStep = -1;
-    lastVisualBar = -1;
+    lastVisualBar = -999;
+    lastAudibleCountIn = useCountIn;
+    chainRecAutoStopScheduled = false;
+    chainRecAutoStopTime = null;
+    songEndScheduled = false;
+    songEndTime = null;
     trackAutoReplayActive.fill(false);
+
+    if (state.metronome) {
+      state.metronome.countInActive = useCountIn;
+      state.metronome.countInBeat = 0;
+    }
     if (trackDspEngine && typeof trackDspEngine.cancelFutureAutomation === 'function') {
       trackDspEngine.cancelFutureAutomation(now);
     }
 
     prevBar = null;
-    currentBar = {
-      barIndex: 0,
+    currentBar = createBarDescriptor({
+      barIndex: useCountIn ? -1 : 0,
       startTime,
-      endTime: startTime + STEP_COUNT * stepDur,
       stepDur,
-      sceneIndex: state.currentScene
-    };
+      sceneIndex: initialScene,
+      isCountIn: useCountIn,
+      mode,
+      chainIndex: initialChainIndex,
+      songBlockIndex: initialSongBlockIndex
+    });
     cursorStep = 0;
 
     tick();
@@ -371,7 +691,17 @@ export function createSequencerEngine({
     cursorStep = 0;
     lastVisualStep = -1;
     lastVisualBar = -1;
+    lastAudibleCountIn = false;
+    chainRecAutoStopScheduled = false;
+    chainRecAutoStopTime = null;
+    songEndScheduled = false;
+    songEndTime = null;
     trackAutoReplayActive.fill(false);
+
+    if (state.metronome) {
+      state.metronome.countInActive = false;
+      state.metronome.countInBeat = 0;
+    }
 
     if (trackDspEngine) {
       if (typeof trackDspEngine.cancelFutureAutomation === 'function') {
@@ -388,6 +718,8 @@ export function createSequencerEngine({
 
     if (resetStep) {
       state.currentStep = 0;
+      if (state.chain) state.chain.playingChainIndex = 0;
+      if (state.song) state.song.playingBlockIndex = 0;
     }
 
     if (wasPlaying) {
@@ -399,12 +731,19 @@ export function createSequencerEngine({
     const next = Boolean(enabled);
     if (!next) {
       finalizeAllActiveRecordings();
+      chainRecAutoStopScheduled = false;
+      chainRecAutoStopTime = null;
+    }
+    if (next && !state.isPlaying) {
+      // Starting REC from stopped: honors optional 1-bar count-in and CHAIN/LOOP mode
+      const started = start({ record: true });
+      if (!started) {
+        state.isRecording = false;
+        return false;
+      }
+      return state.isRecording;
     }
     state.isRecording = next;
-    if (next && !state.isPlaying) {
-      start();
-      state.isRecording = true;
-    }
     onTransportChanged({ isPlaying: state.isPlaying, isRecording: state.isRecording });
     return state.isRecording;
   }
@@ -414,10 +753,37 @@ export function createSequencerEngine({
     return state.quantizeEnabled;
   }
 
+  function setMetronomeMode(mode) {
+    if (mode === 'OFF' || mode === 'REC' || mode === 'ON') {
+      if (state.metronome) state.metronome.mode = mode;
+    }
+    return state.metronome?.mode || 'OFF';
+  }
+
+  function setCountIn(enabled) {
+    if (state.metronome) {
+      state.metronome.countIn = Boolean(enabled);
+    }
+    return Boolean(state.metronome?.countIn);
+  }
+
+  function setTransportMode(mode) {
+    if (mode !== 'LOOP' && mode !== 'CHAIN' && mode !== 'SONG') return state.transportMode;
+    if (state.transportMode === mode) return mode;
+    const wasPlaying = state.isPlaying;
+    if (wasPlaying) {
+      stop(true);
+    }
+    state.transportMode = mode;
+    state.queuedScene = null;
+    onTransportChanged({ isPlaying: state.isPlaying, isRecording: state.isRecording });
+    return mode;
+  }
+
   /**
    * Requests a scene switch:
    * - While stopped: immediate switch, clears queuedScene.
-   * - While playing: queues the scene for the next bar boundary (step 16 -> 1).
+   * - While playing in LOOP mode: queues the scene for the next bar boundary (step 16 -> 1).
    *   Selecting the currently playing scene clears any queued scene.
    */
   function requestSceneChange(targetSceneIndex) {
@@ -427,6 +793,11 @@ export function createSequencerEngine({
       state.queuedScene = null;
       onSceneChanged(normalized);
       return { immediate: true, currentScene: normalized, queuedScene: null };
+    }
+
+    if (getTransportMode() !== 'LOOP') {
+      // In CHAIN / SONG mode, transport drives scene progression; do not scramble active playback
+      return { immediate: false, currentScene: state.currentScene, queuedScene: null };
     }
 
     if (normalized === state.currentScene) {
@@ -467,14 +838,30 @@ export function createSequencerEngine({
     trackAutoReplayActive.fill(false);
 
     const reanchoredStart = now - pos.stepPos * newStepDur;
-    currentBar = {
+    currentBar = createBarDescriptor({
       barIndex: audibleBar.barIndex,
       startTime: reanchoredStart,
-      endTime: reanchoredStart + STEP_COUNT * newStepDur,
       stepDur: newStepDur,
-      sceneIndex: audibleBar.sceneIndex
-    };
+      sceneIndex: audibleBar.sceneIndex,
+      isCountIn: audibleBar.isCountIn,
+      mode: audibleBar.mode,
+      chainIndex: audibleBar.chainIndex,
+      songBlockIndex: audibleBar.songBlockIndex
+    });
     prevBar = null;
+    if (chainRecAutoStopScheduled) {
+      // Recompute chain rec auto-stop if we were already on the final bar
+      const chain = getChainList();
+      if (audibleBar.mode === 'CHAIN' && audibleBar.chainIndex >= chain.length - 1) {
+        chainRecAutoStopTime = currentBar.endTime;
+      } else {
+        chainRecAutoStopScheduled = false;
+        chainRecAutoStopTime = null;
+      }
+    }
+    if (songEndScheduled) {
+      songEndTime = currentBar.endTime;
+    }
     cursorStep = Math.min(STEP_COUNT, pos.stepPos + (0.002 / newStepDur));
 
     tick();
@@ -484,6 +871,7 @@ export function createSequencerEngine({
   /**
    * Captures a live note/chord onset during REC (continuous overdub, Q ON/OFF).
    * Never overwrites or deduplicates existing events.
+   * Honors 1-bar count-in (ignores hits before beat 4.5, snaps late beat 4.5+ into bar 0 step 0).
    */
   function recordNoteOn(recordKey, {
     trackIndex,
@@ -506,21 +894,45 @@ export function createSequencerEngine({
       : {
           barIndex: 0,
           stepPos: state.currentStep || 0,
+          totalSteps: state.currentStep || 0,
           sceneIndex: state.currentScene,
-          stepDur: getStepDurationSec(state.bpm)
+          stepDur: getStepDurationSec(state.bpm),
+          isCountIn: false,
+          mode: getTransportMode(),
+          chainIndex: 0,
+          songBlockIndex: 0
         };
 
+    // During 1-bar count-in: ignore hits until the tiny pickup window right before bar 0 downbeat
+    let targetSceneIndex = pos.sceneIndex;
     let onsetStep;
     let owningStep;
     let skipOnBar = -1;
+    let startTotalSteps = pos.totalSteps;
 
-    if (state.quantizeEnabled) {
+    if (pos.isCountIn) {
+      if (state.quantizeEnabled && pos.stepPos >= STEP_COUNT - 0.5) {
+        // Early downbeat pickup during last half-16th of count-in snaps cleanly to bar 0 step 0!
+        onsetStep = 0;
+        owningStep = 0;
+        skipOnBar = 0;
+        startTotalSteps = 0;
+      } else {
+        return { recorded: false, reason: 'COUNT_IN' };
+      }
+    } else if (state.quantizeEnabled) {
       const q = quantizeOnsetStep(pos.stepPos);
       onsetStep = q.onsetStep;
       owningStep = q.owningStep;
       if (isClockActive) {
         if (q.wrapped) {
           skipOnBar = pos.barIndex + 1;
+          // In CHAIN mode, wrapping step 15.5+ -> step 0 targets the NEXT scene in the chain!
+          if (pos.mode === 'CHAIN') {
+            const chain = getChainList();
+            const nextChainIdx = (pos.chainIndex + 1) % chain.length;
+            targetSceneIndex = chain[nextChainIdx];
+          }
         } else if (onsetStep >= pos.stepPos) {
           skipOnBar = pos.barIndex;
         }
@@ -533,7 +945,7 @@ export function createSequencerEngine({
       }
     }
 
-    const ev = addEventToStep(state.scenes[pos.sceneIndex], trackIndex, owningStep, {
+    const ev = addEventToStep(state.scenes[targetSceneIndex], trackIndex, owningStep, {
       midiNotes: [...midiNotes],
       onsetStep,
       durationSteps: DEFAULT_EVENT_DURATION_STEPS,
@@ -548,39 +960,47 @@ export function createSequencerEngine({
 
     if (recordKey != null && isClockActive) {
       activeRecordings.set(recordKey, {
-        sceneIndex: pos.sceneIndex,
+        sceneIndex: targetSceneIndex,
         trackIndex,
         stepIdx: owningStep,
         eventId: ev.id,
         startTime: now,
+        startTotalSteps,
         stepDur: pos.stepDur
       });
     }
 
-    onRecordingUpdated({ sceneIndex: pos.sceneIndex, trackIndex, stepIdx: owningStep, event: ev });
+    onRecordingUpdated({ sceneIndex: targetSceneIndex, trackIndex, stepIdx: owningStep, event: ev });
     return {
       recorded: true,
       event: ev,
-      sceneIndex: pos.sceneIndex,
+      sceneIndex: targetSceneIndex,
       stepIdx: owningStep
     };
   }
 
   /**
    * Captures live note-off and stores exact musical duration (in steps) on the recorded event.
-   * Works cleanly across loop boundaries (step 16 -> 1).
+   * Works cleanly across multi-scene CHAIN boundaries, loop boundaries, and live BPM changes!
    */
-  function recordNoteOff(recordKey) {
+  function recordNoteOff(recordKey, atAudioTime = null) {
     if (recordKey == null) return { updated: false };
     const rec = activeRecordings.get(recordKey);
     if (!rec) return { updated: false };
     activeRecordings.delete(recordKey);
 
-    const now = getAudioTime();
+    const now = Number.isFinite(atAudioTime) ? atAudioTime : getAudioTime();
     if (now === null) return { updated: false };
 
-    const heldSec = Math.max(0, now - rec.startTime);
-    const durationSteps = clampDurationSteps(heldSec / rec.stepDur);
+    let heldSteps;
+    if (state.isPlaying && currentBar) {
+      const endPos = getMusicalPositionAt(now);
+      heldSteps = Math.max(0, endPos.totalSteps - rec.startTotalSteps);
+    } else {
+      const heldSec = Math.max(0, now - rec.startTime);
+      heldSteps = heldSec / rec.stepDur;
+    }
+    const durationSteps = clampDurationSteps(heldSteps);
 
     const updated = updateEventInStep(
       state.scenes[rec.sceneIndex],
@@ -606,9 +1026,9 @@ export function createSequencerEngine({
     };
   }
 
-  function finalizeAllActiveRecordings() {
+  function finalizeAllActiveRecordings(atAudioTime = null) {
     for (const key of Array.from(activeRecordings.keys())) {
-      recordNoteOff(key);
+      recordNoteOff(key, atAudioTime);
     }
   }
 
@@ -620,8 +1040,13 @@ export function createSequencerEngine({
         audioTime: now,
         barIndex: 0,
         stepPos: state.currentStep || 0,
+        totalSteps: state.currentStep || 0,
         sceneIndex: state.currentScene,
-        stepDur: getStepDurationSec(state.bpm)
+        stepDur: getStepDurationSec(state.bpm),
+        isCountIn: false,
+        mode: getTransportMode(),
+        chainIndex: state.chain?.playingChainIndex || 0,
+        songBlockIndex: state.song?.playingBlockIndex || 0
       };
     }
     const pos = getMusicalPositionAt(now);
@@ -635,7 +1060,8 @@ export function createSequencerEngine({
   /**
    * Evaluates the effective X/Y coordinates for `trackIndex` at current audio time:
    * - If actively overridden by live touch/spring return: live coordinates.
-   * - If playing and track has recorded continuous automation: interpolated curve value.
+   * - If playing and track has recorded continuous automation: interpolated curve value
+   *   (with cross-scene continuity in CHAIN / SONG modes).
    * - Otherwise: track's latched HOLD baseline or neutral (0, 0) in SPRING mode.
    */
   function getEffectiveTrackXY(trackIndex, atAudioTime = null) {
@@ -649,11 +1075,15 @@ export function createSequencerEngine({
     if (state.isPlaying && currentBar) {
       const now = Number.isFinite(atAudioTime) ? atAudioTime : getAudioTime();
       if (now !== null) {
-        const pos = getMusicalPositionAt(now);
-        const trackSteps = state.scenes[pos.sceneIndex]?.[trackIndex];
-        const evaluated = evaluateTrackAutomationAt(trackSteps, pos.stepPos);
-        if (evaluated) {
-          return { x: evaluated.x, y: evaluated.y, source: 'auto' };
+        const audibleBar = getAudibleBarAt(now);
+        if (audibleBar && !audibleBar.isCountIn) {
+          const pos = getMusicalPositionAt(now);
+          const trackSteps = state.scenes[pos.sceneIndex]?.[trackIndex];
+          const autoCtx = getBarAutomationContext(audibleBar, trackIndex);
+          const evaluated = evaluateTrackAutomationAt(trackSteps, pos.stepPos, autoCtx);
+          if (evaluated) {
+            return { x: evaluated.x, y: evaluated.y, source: 'auto' };
+          }
         }
       }
     }
@@ -683,12 +1113,19 @@ export function createSequencerEngine({
     }
 
     const audibleBar = getAudibleBarAt(now);
+    if (!audibleBar || audibleBar.isCountIn) {
+      const base = getTrackBaselineXY(trackIndex);
+      trackDspEngine.setTrackMutateImmediate(trackIndex, base.x, base.y, 0.015);
+      return;
+    }
+
     const pos = getMusicalPositionAt(now);
     const trackSteps = state.scenes[pos.sceneIndex]?.[trackIndex];
     const hasAuto = trackHasAutomation(trackSteps);
 
     if (hasAuto) {
-      const val = evaluateTrackAutomationAt(trackSteps, pos.stepPos);
+      const autoCtx = getBarAutomationContext(audibleBar, trackIndex);
+      const val = evaluateTrackAutomationAt(trackSteps, pos.stepPos, autoCtx);
       if (val) {
         trackDspEngine.setTrackMutateImmediate(trackIndex, val.x, val.y, 0.015);
       }
@@ -711,7 +1148,9 @@ export function createSequencerEngine({
     return {
       isPlaying: state.isPlaying,
       isRecording: state.isRecording,
+      transportMode: getTransportMode(),
       quantizeEnabled: state.quantizeEnabled,
+      metronome: state.metronome ? { ...state.metronome } : null,
       currentScene: state.currentScene,
       queuedScene: state.queuedScene,
       currentStep: state.currentStep,
@@ -732,6 +1171,9 @@ export function createSequencerEngine({
     tick,
     setRecording,
     setQuantize,
+    setMetronomeMode,
+    setCountIn,
+    setTransportMode,
     requestSceneChange,
     updateBpm,
     recordNoteOn,

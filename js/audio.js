@@ -54,3 +54,32 @@ export function playClick(freq = 920, dur = 0.025) {
   osc.start();
   osc.stop(ctx.currentTime + dur);
 }
+
+/**
+ * Schedules a sample-accurate internal utility metronome click on the Web Audio clock.
+ * Strictly a utility timing cue — never stored in the 19-slot soundbank, never recorded
+ * as note events, and never included in exported WAV audio.
+ */
+export function scheduleMetronomeClick(audioTime, isAccent = false) {
+  if (!state.audioEnabled) return false;
+  const ctx = ensureAudioCtx();
+  if (!ctx) return false;
+  const when = Number.isFinite(audioTime) ? Math.max(ctx.currentTime, audioTime) : ctx.currentTime;
+  const dur = isAccent ? 0.036 : 0.024;
+  const freq = isAccent ? 1320 : 880;
+  const peak = isAccent ? 0.16 : 0.10;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(freq, when);
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(peak, when + 0.002);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(when);
+  osc.stop(when + dur + 0.004);
+  return true;
+}
+
