@@ -13,7 +13,7 @@
 | PR05 — Real Sample Sequencer | DONE | GitHub PR #8 merged to `main` 2026-11-28; owner reports 23/23 physical iPad QA PASS, 0 FAIL. |
 | PR12 — Display & Control UX Retrofit | DONE | GitHub PR #12 merged to `main` 2026-11-28; strictly passive left display & right-only controls accepted by owner. |
 | PR06 — Mutator DSP & Automation | DONE | Implemented in merged GitHub PR #15; owner reports positive physical iPad QA, especially Mutator playability. Cold-start sample acquisition performance remains deferred (see `BUGS.md`). |
-| Scene / Song / Project | UX APPROVED / HANDOVER READY | Six full pages; integrated Neon High contract; implementation pending. |
+| Scene / Song / Project | QA | Implemented on integrated PR branch (6 full pages, `.mmt`, IndexedDB, WAV export, Metronome/Count-In, CHAIN, Scene Manager/Undo, Song Arrangement); 50/50 Node tests + 13/13 headless Chromium checks PASS; awaiting owner physical iPad QA and merge approval. |
 | Sample Editing | DESIGN PENDING | Dedicated post-PR05 work; non-destructive Trim, Pitch, Volume, Reverse. Identifier TBD. |
 | PR07 — Persistence & Polish | PLANNED / SCOPE TO RECONCILE | Persistence now included in approved integrated Scene / Song / Project milestone; retain identifier until explicit replanning. |
 
