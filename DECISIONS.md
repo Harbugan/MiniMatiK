@@ -162,3 +162,11 @@ The supplied HTML fills empty slots with predefined labels and plays oscillators
 - Left display shows a lively PS1 radar and effect feedback but is strictly non-interactive. All actions remain on the right.
 - Performance and sequencer step-editing responsiveness are explicit PR06 regression gates following earlier PR12 observations.
 - Implemented in merged PR #15; owner reports positive physical iPad QA. Cold-start sample import/record sluggishness is accepted as deferred follow-up, not resolved. Contract: `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`.
+
+## Approved — Scene / Song / Project integrated UX (2026-11-29)
+- Six full, peer-level pages, exact order: **01 SAMPLER / 02 CHORDMATIK / 03 SEQ-16 / 04 SONG / SCENE / 05 MUTATE / 06 PROJECT**. SONG / SCENE and PROJECT are dedicated pages, never SEQ-16 submenus or secondary system dialogs. Preserve strict passive left display and right-only controls on all pages.
+- LOOP retains one 16-step scene. CHAIN records continuously across a fixed selected sequence of empty or explicitly authorized scenes; at the end REC stops and PLAY loops. Reuse chains to overdub another track without altering other tracks. Preserve notes and continuous per-track Mutator automation across scene boundaries.
+- Metronome OFF/REC/ON and optional one-bar count-in; click is an internal utility signal, not a factory sound or recorded/exported sample.
+- Scene Library and Song Arrangement are separate: 64 scene slots with Copy, Clear, Duplicate, Move, Swap, Insert and Undo; Song Arrangement references reusable scenes and supports LOOP SONG / STOP AT END. Destructive changes protect referenced content.
+- PROJECT dedicated page: NEW, SAVE, LOAD, IMPORT PROJECT, EXPORT PROJECT, EXPORT AUDIO. Portable **`.mmt`** format is versioned, self-contained and includes original user samples, scenes, tracks, chains, arrangement, settings and automation. WAV target stereo 44.1 kHz/16-bit with DSP and automation, excluding click.
+- One integrated Antigravity Neon High implementation handover with internal checkpoints and one PR; owner physical iPad QA and explicit merge approval mandatory. Technical implementation and tests pending. Contract: `TASKS/SCENE-SONG-PROJECT-INTEGRATED.md`.
