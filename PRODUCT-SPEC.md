@@ -110,3 +110,10 @@ Sample Editing is a **dedicated planned work item after PR05 Sequencer**, not pa
 - SPRING returns the live stick to center; HOLD retains its last position. CLR AUTO clears both axes for the active track/scene only. Scene Copy preserves automation.
 - Passive PS1 radar and effect feedback on the left; all touch controls on the right. iPad responsiveness and live step editing are release gates.
 - Implemented via merged PR #15; owner reports positive physical iPad QA, especially Mutator feel. First sample import/recording may cause temporary sluggishness; deferred performance issue tracked in `BUGS.md`. See `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`.
+
+## Scene / Song / Project — approved target UX (2026-11-29; not yet implemented)
+Six dedicated peer-level pages in exact navigation order: **SAMPLER, CHORDMATIK, SEQ-16, SONG / SCENE, MUTATE, PROJECT**. SONG / SCENE is its own full page between SEQ-16 and MUTATE; PROJECT is its own full page after MUTATE. All controls on the right, strictly non-interactive contextual left display, iPad 11-inch landscape without ordinary scrolling.
+
+LOOP is single-scene recording; CHAIN is fixed-length continuous multi-scene recording, with safe empty/authorized destinations, long notes and Mutator automation across boundaries, and track-specific overdub. At chain end REC stops and PLAY loops. Metronome OFF/REC/ON with optional one-bar count-in. Scene Library supports Copy, Clear, Duplicate, Move, Swap, Insert and Undo. Song Arrangement uses reusable scene references with LOOP SONG / STOP AT END.
+
+PROJECT: NEW, SAVE, LOAD, IMPORT PROJECT, EXPORT PROJECT, EXPORT AUDIO. Portable `.mmt` is a versioned, self-contained project including original user samples, track/scene/note data, chain/song arrangement, settings and automation. Audio export is full-song stereo 44.1 kHz/16-bit WAV including DSP/automation, excluding metronome. These are approved requirements, **not claims of existing implementation**. See `TASKS/SCENE-SONG-PROJECT-INTEGRATED.md`.
