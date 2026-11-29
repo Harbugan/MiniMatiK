@@ -12,7 +12,7 @@
 | PR04 — ChordMatiK Audio Engine | DONE | Merged; user-reported physical iPad musical QA (five PASS areas). |
 | PR05 — Real Sample Sequencer | DONE | GitHub PR #8 merged to `main` 2026-11-28; owner reports 23/23 physical iPad QA PASS, 0 FAIL. |
 | PR12 — Display & Control UX Retrofit | DONE | GitHub PR #12 merged to `main` 2026-11-28; strictly passive left display & right-only controls accepted by owner. |
-| PR06 — Mutator DSP & Automation | DESIGN APPROVED / HANDOVER READY | Six product decisions approved 2026-11-29; finalized contract in `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`. No implementation or merge authorized. |
+| PR06 — Mutator DSP & Automation | DONE | Implemented in merged GitHub PR #15; owner reports positive physical iPad QA, especially Mutator playability. Cold-start sample acquisition performance remains deferred (see `BUGS.md`). |
 | Scene / Song Mode | DESIGN PENDING | Dedicated scope; not part of PR05. Order relative to Sample Editing to be confirmed. |
 | Sample Editing | DESIGN PENDING | Dedicated post-PR05 work; non-destructive Trim, Pitch, Volume, Reverse. Identifier TBD. |
 | PR07 — Persistence & Polish | PLANNED | Local save/load, portable samples, regression and visual polish; assess early minimum save/load due to data-loss risk. |
@@ -24,9 +24,9 @@
 - **Left display is strictly non-interactive:** Shows context, status, feedback, readouts, warnings, confirmation info, waveforms, scene overview, and 2D Mutator radar. Zero taps, drags, buttons, or scroll gestures.
 - **All user operation on the right control surface:** Navigation, track/scene selection, pads, knobs, recording, editing, relocated X/Y Mutator joystick, confirmations, and transport.
 
-## Immediate priority — PR06 Mutator DSP & Automation
+## Completed milestone — PR06 Mutator DSP & Automation (GitHub PR #15)
 
-**Next deliverable:** Hand off the approved PR06 contract to Antigravity after explicit implementation authorization. Approved: X Filter, Y Drive/Bitcrush, per-track DSP, continuous time-stamped automation, touch-write overdub, active track/scene CLR AUTO, SPRING/HOLD and passive PS1 radar. Include PR12 responsiveness/step-editing regression checks. No code or merge authorized by documentation approval.
+Merged and owner-tested on physical iPad. Per-track X Filter / Y Drive-Bitcrush, continuous audio-clock automation, touch-write overdub, SPRING/HOLD and passive PS1 radar are implemented. Owner particularly praised Mutator interaction. Physical QA is positive but not a formal exhaustive checklist; initial sample import/recording can make the interface sluggish for a few minutes, then recovers. Performance fix deferred by owner; see `BUGS.md`.
 
 ## Planned sequence after PR06
 1. **Scene / Song Mode:** Design scene looping versus user-defined scene chaining/arrangement and switching UX. No implementation commitment yet.
@@ -39,7 +39,7 @@ The order of Song Mode versus Sample Editing and early persistence is provisiona
 - 19 initially empty user-supplied sample slots; no factory sounds or oscillator fallback.
 - Seven tracks, ChordMatiK, 16-step sequencer, up to 64 scenes.
 - PR05: sample-based Web Audio clock, Q ON/OFF, continuous overdub, multiple events per step, note duration, next-bar scene queue and entire-scene copy.
-- Current known gaps: continuous Mutator DSP/automation, non-destructive sample editing, song arrangement, and persistent project/sample storage.
+- Current known gaps: non-destructive sample editing, song arrangement, persistent project/sample storage, and cold-start sample acquisition performance.
 - Optional oscilloscope/low-poly mascot remain exploratory and require separate approval.
 
 ## Documentation maintenance
