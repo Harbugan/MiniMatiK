@@ -109,4 +109,4 @@ Sample Editing is a **dedicated planned work item after PR05 Sequencer**, not pa
 - Continuous gesture automation at sub-step resolution, recorded with PLAY + REC and replayed against the audio clock. Touch-write replaces only actively manipulated intervals; notes and untouched automation remain.
 - SPRING returns the live stick to center; HOLD retains its last position. CLR AUTO clears both axes for the active track/scene only. Scene Copy preserves automation.
 - Passive PS1 radar and effect feedback on the left; all touch controls on the right. iPad responsiveness and live step editing are release gates.
-- Approved specification, not an implemented feature. See `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`.
+- Implemented via merged PR #15; owner reports positive physical iPad QA, especially Mutator feel. First sample import/recording may cause temporary sluggishness; deferred performance issue tracked in `BUGS.md`. See `TASKS/PR06-MUTATOR-DSP-AUTOMATION.md`.
