@@ -176,40 +176,46 @@
 
       </header>
 
-      <!-- 2. RIGHT 4-POSITION ROTARY MODE DECK -->
-      <section class="charcoal-bay rounded-2xl p-3 flex-1 flex flex-col justify-between text-[#f5f2e9] min-h-0">
+      <!-- 2. RIGHT 6-POSITION ROTARY MODE DECK -->
+      <section class="charcoal-bay rounded-2xl p-2.5 flex-1 flex flex-col justify-between text-[#f5f2e9] min-h-0">
 
-        <!-- Top Rotary Mode Selector Bar -->
-        <div class="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-zinc-700/80 shrink-0">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <!-- Tactile 4-Position Rotary Encoder Knob -->
-            <button id="modeRotaryDial" type="button" title="Tap or scroll to rotate 4-mode dial" aria-label="4-position rotary mode selector"
-              class="rotary-encoder w-12 h-12 rounded-full flex items-center justify-center cursor-pointer relative focus:outline-none shrink-0">
-              <div class="w-8 h-8 rounded-full border border-[#9c947e] bg-[#e6e0cf] flex items-center justify-center shadow-inner">
-                <div class="w-1.5 h-3.5 bg-[#d93829] rounded-full -translate-y-1.5 shadow"></div>
+        <!-- Top 6-Page Peer-Level Selector Bar (Exact Approved Order) -->
+        <div class="flex items-center justify-between gap-2 pb-2 mb-1.5 border-b border-zinc-700/80 shrink-0">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <!-- Tactile 6-Position Rotary Encoder Knob -->
+            <button id="modeRotaryDial" type="button" title="Tap or scroll to rotate 6-page mode dial" aria-label="6-position rotary mode selector"
+              class="rotary-encoder w-11 h-11 rounded-full flex items-center justify-center cursor-pointer relative focus:outline-none shrink-0">
+              <div class="w-7 h-7 rounded-full border border-[#9c947e] bg-[#e6e0cf] flex items-center justify-center shadow-inner">
+                <div class="w-1.5 h-3 bg-[#d93829] rounded-full -translate-y-1 shadow"></div>
               </div>
             </button>
 
-            <div class="min-w-0">
-              <div class="text-[8px] font-mono-tech text-zinc-400 tracking-widest">4-POS ROTARY SELECTOR <span class="font-jp text-zinc-500">モード切替</span></div>
-              <div class="flex flex-wrap items-center gap-1 mt-1" role="tablist" aria-label="Instrument modes">
-                <button type="button" role="tab" data-mode="SAMPLER" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
-                  01.SAMPLER
+            <div class="min-w-0 flex-1">
+              <div class="text-[8px] font-mono-tech text-zinc-400 tracking-widest">6-PAGE SELECTOR <span class="font-jp text-zinc-500">モード切替</span></div>
+              <div class="grid grid-cols-6 gap-1 mt-1" role="tablist" aria-label="Instrument pages">
+                <button type="button" role="tab" data-mode="SAMPLER" class="mode-tab px-1 py-1 rounded-lg text-[9.5px] font-mono-tech font-bold cursor-pointer transition leading-tight text-center">
+                  <span class="block text-[7.5px] opacity-70">01</span>SAMPLER
                 </button>
-                <button type="button" role="tab" data-mode="CHORDMATIK" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
-                  02.CHORDMATIK
+                <button type="button" role="tab" data-mode="CHORDMATIK" class="mode-tab px-1 py-1 rounded-lg text-[9.5px] font-mono-tech font-bold cursor-pointer transition leading-tight text-center">
+                  <span class="block text-[7.5px] opacity-70">02</span>CHORDMATIK
                 </button>
-                <button type="button" role="tab" data-mode="SEQ" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
-                  03.SEQ-16
+                <button type="button" role="tab" data-mode="SEQ" class="mode-tab px-1 py-1 rounded-lg text-[9.5px] font-mono-tech font-bold cursor-pointer transition leading-tight text-center">
+                  <span class="block text-[7.5px] opacity-70">03</span>SEQ-16
                 </button>
-                <button type="button" role="tab" data-mode="MUTATE" class="mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer transition">
-                  04.MUTATE
+                <button type="button" role="tab" data-mode="SONG" class="mode-tab px-1 py-1 rounded-lg text-[9.5px] font-mono-tech font-bold cursor-pointer transition leading-tight text-center">
+                  <span class="block text-[7.5px] opacity-70">04</span>SONG/SCENE
+                </button>
+                <button type="button" role="tab" data-mode="MUTATE" class="mode-tab px-1 py-1 rounded-lg text-[9.5px] font-mono-tech font-bold cursor-pointer transition leading-tight text-center">
+                  <span class="block text-[7.5px] opacity-70">05</span>MUTATE
+                </button>
+                <button type="button" role="tab" data-mode="PROJECT" class="mode-tab px-1 py-1 rounded-lg text-[9.5px] font-mono-tech font-bold cursor-pointer transition leading-tight text-center">
+                  <span class="block text-[7.5px] opacity-70">06</span>PROJECT
                 </button>
               </div>
             </div>
           </div>
 
-          <div class="hidden xl:block bg-black/50 px-2 py-1 rounded-lg border border-zinc-700 text-right font-mono-tech shrink-0">
+          <div class="hidden 2xl:block bg-black/50 px-2 py-1 rounded-lg border border-zinc-700 text-right font-mono-tech shrink-0">
             <div id="deckJpTag" class="text-[9px] font-jp text-amber-300">サウンドバンク</div>
             <div id="deckSubTag" class="text-[11px] font-bold text-cyan-300">00/19 EMPTY</div>
           </div>
@@ -578,7 +584,148 @@
         </div>
 
         <!-- =================================================================
-             MODE 04: MUTATE (PR06 PER-TRACK DSP & CONTINUOUS AUTOMATION)
+             MODE 04: SONG / SCENE (DEDICATED FULL PAGE — RIGHT CONTROLS ONLY)
+             Scene Library (64 slots), Fixed-Length CHAIN & Reference-Based Song.
+             Left display shows overview, current vs selected scene, warnings & position.
+             ================================================================= -->
+        <div id="deck-SONG" class="deck-panel hidden flex-1 flex-col justify-between min-h-0 gap-1.5">
+          <!-- Top Bar: Sub-view Tabs (SCENES / CHAIN / SONG) + Always-Accessible Bounded UNDO -->
+          <div class="flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-1 bg-zinc-900 p-0.5 rounded-xl border border-zinc-700 font-mono-tech text-[10px]" role="group" aria-label="Song and Scene workspace">
+              <button type="button" data-song-tab="SCENES" class="song-subtab-btn px-2.5 py-1 rounded-lg font-extrabold cursor-pointer">
+                SCENES (64)
+              </button>
+              <button type="button" data-song-tab="CHAIN" class="song-subtab-btn px-2.5 py-1 rounded-lg font-extrabold cursor-pointer">
+                CHAIN REC
+              </button>
+              <button type="button" data-song-tab="SONG" class="song-subtab-btn px-2.5 py-1 rounded-lg font-extrabold cursor-pointer">
+                SONG ARRANGE
+              </button>
+            </div>
+
+            <div class="flex items-center gap-1.5 font-mono-tech">
+              <button id="btnSongUndo" type="button" disabled class="hw-btn bg-zinc-800 text-zinc-500 border border-zinc-700 px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-not-allowed">
+                ↶ UNDO (0)
+              </button>
+            </div>
+          </div>
+
+          <!-- Non-Blocking Contextual Op Strip (Target Picker / Destructive Confirmation; warnings on Left Display) -->
+          <div id="songOpStrip" class="hidden bg-[#16181c] border border-amber-400/50 rounded-xl px-2.5 py-1.5 font-mono-tech items-center justify-between gap-2 shrink-0">
+            <span id="songOpPrompt" class="text-[10px] font-extrabold text-amber-300 truncate">SELECT TARGET SCENE</span>
+            <div id="songOpTargetWrap" class="flex items-center gap-1 shrink-0">
+              <button id="btnSongTargetPrev" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer">◀</button>
+              <select id="songTargetSelect" aria-label="Target scene" class="bg-[#2f80ed] text-white font-mono-tech font-extrabold text-[10px] px-1.5 py-0.5 rounded border border-blue-300/40 cursor-pointer focus:outline-none"></select>
+              <button id="btnSongTargetNext" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer">▶</button>
+              <button id="btnSongTargetPlus8" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 text-cyan-300 px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border border-zinc-700">+8</button>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="btnSongOpConfirm" type="button" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer">CONFIRM</button>
+              <button id="btnSongOpCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer">CANCEL</button>
+            </div>
+          </div>
+
+          <!-- SUB-VIEW A: SCENE LIBRARY (64 Slots in 8 Banks x 8 Pads) -->
+          <div id="songSubScenes" class="flex-1 flex flex-col justify-between min-h-0 gap-1.5">
+            <!-- 8 Bank Selector Buttons -->
+            <div id="songSceneBankBar" class="grid grid-cols-8 gap-1 shrink-0">
+              <!-- Populated by JS: 01-08 .. 57-64 -->
+            </div>
+
+            <!-- 8 Tactile Scene Pads for Current Bank -->
+            <div id="songScenePadGrid" class="grid grid-cols-4 gap-1.5 my-auto">
+              <!-- Populated by JS: 8 Scene Pads -->
+            </div>
+
+            <!-- Library Action Controls (Explicitly Separate from Song Arrangement) -->
+            <div class="bg-[#16181c] border border-zinc-700/90 rounded-xl p-1.5 flex flex-col gap-1 shrink-0 font-mono-tech">
+              <div class="grid grid-cols-4 gap-1">
+                <button id="btnScnCue" type="button" class="hw-btn bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-cyan-200 py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">CUE / LOAD</button>
+                <button id="btnScnCopy" type="button" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">COPY →</button>
+                <button id="btnScnDuplicate" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">DUPLICATE</button>
+                <button id="btnScnMove" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-amber-300 py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">MOVE →</button>
+              </div>
+              <div class="grid grid-cols-5 gap-1">
+                <button id="btnScnSwap" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">SWAP ↔</button>
+                <button id="btnScnInsert" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">INSERT</button>
+                <button id="btnScnClear" type="button" class="hw-btn bg-zinc-800 hover:bg-[#d93829] border border-red-500/50 text-red-300 hover:text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">CLEAR</button>
+                <button id="btnScnAddToChain" type="button" class="hw-btn bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">+ CHAIN</button>
+                <button id="btnScnAddToSong" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">+ SONG</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUB-VIEW B: FIXED-LENGTH CHAIN BUILDER & SAFE REC -->
+          <div id="songSubChain" class="hidden flex-1 flex-col justify-between min-h-0 gap-1.5 font-mono-tech">
+            <div class="bg-[#16181c] border border-zinc-700 rounded-xl p-2 flex flex-col gap-1.5 shrink-0">
+              <div class="flex items-center justify-between text-[10px]">
+                <span class="text-amber-300 font-extrabold">FIXED CHAIN SEQUENCE</span>
+                <span id="songChainLenTag" class="text-cyan-300 font-bold">4 BARS</span>
+              </div>
+              <div id="songChainSlotRow" class="flex flex-wrap items-center gap-1 min-h-[42px]">
+                <!-- Populated by JS: SCN 01 -> SCN 02 -> ... -->
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5 my-auto">
+              <button id="btnChainPreset2" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 py-2 rounded-xl text-[10px] font-extrabold cursor-pointer">2-BAR FROM SEL</button>
+              <button id="btnChainPreset4" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-cyan-400/60 text-cyan-200 py-2 rounded-xl text-[10px] font-extrabold cursor-pointer">4-BAR FROM SEL</button>
+              <button id="btnChainPreset8" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 py-2 rounded-xl text-[10px] font-extrabold cursor-pointer">8-BAR FROM SEL</button>
+              <button id="btnChainAppendSel" type="button" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-2 rounded-xl text-[10px] font-extrabold cursor-pointer">+ ADD SEL SCN</button>
+              <button id="btnChainPopLast" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-100 py-2 rounded-xl text-[10px] font-extrabold cursor-pointer">− REMOVE LAST</button>
+              <button id="btnChainAuthToggle" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-amber-400/60 text-amber-300 py-2 rounded-xl text-[10px] font-extrabold cursor-pointer">OVERDUB: GUARDED</button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 shrink-0">
+              <button id="btnChainPlayNow" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-2 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer">
+                ▶ PLAY CHAIN
+              </button>
+              <button id="btnChainRecNow" type="button" class="hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white py-2 rounded-xl text-xs font-extrabold tracking-wider cursor-pointer">
+                ● REC CHAIN
+              </button>
+            </div>
+          </div>
+
+          <!-- SUB-VIEW C: REFERENCE-BASED SONG ARRANGEMENT -->
+          <div id="songSubArrange" class="hidden flex-1 flex-col justify-between min-h-0 gap-1.5 font-mono-tech">
+            <div class="flex items-center justify-between gap-2 shrink-0">
+              <div class="flex items-center gap-1.5 text-[10px]">
+                <span class="text-emerald-300 font-extrabold">SONG BLOCKS (REFS)</span>
+                <span id="songBlockCountTag" class="text-zinc-400">0 BARS</span>
+              </div>
+              <div class="flex items-center gap-1">
+                <button id="btnSongPagePrev" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer">◀</button>
+                <span id="songPageLabel" class="text-[10px] text-zinc-300 px-1 tabular-nums">1/1</span>
+                <button id="btnSongPageNext" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer">▶</button>
+              </div>
+            </div>
+
+            <!-- Song Reference Block Grid (12 per page — zero scrolling) -->
+            <div id="songArrangeGrid" class="grid grid-cols-4 gap-1.5 my-auto min-h-[116px]">
+              <!-- Populated by JS: #01 SCN 01 ... -->
+            </div>
+
+            <!-- Arrangement Edit Controls (Separate from Library) -->
+            <div class="bg-[#16181c] border border-zinc-700/90 rounded-xl p-1.5 flex flex-col gap-1 shrink-0">
+              <div class="grid grid-cols-4 gap-1">
+                <button id="btnSongAddBlock" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">+ ADD SEL SCN</button>
+                <button id="btnSongInsBlock" type="button" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">INS BEFORE</button>
+                <button id="btnSongDupBlock" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">DUP BLOCK</button>
+                <button id="btnSongRemBlock" type="button" class="hw-btn bg-zinc-800 hover:bg-[#d93829] border border-red-500/50 text-red-300 hover:text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">REM BLOCK</button>
+              </div>
+              <div class="grid grid-cols-5 gap-1">
+                <button id="btnSongMoveLeft" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">◀ MOVE</button>
+                <button id="btnSongMoveRight" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">MOVE ▶</button>
+                <button id="btnSongLoopToggle" type="button" class="hw-btn bg-cyan-500/20 border border-cyan-400/70 text-cyan-200 py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">LOOP SONG</button>
+                <button id="btnSongClearAll" type="button" class="hw-btn bg-zinc-800 hover:bg-[#d93829] border border-zinc-600 text-zinc-300 hover:text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">CLR SONG</button>
+                <button id="btnSongPlayNow" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-1.5 rounded-lg text-[10px] font-extrabold cursor-pointer">▶ PLAY</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- =================================================================
+             MODE 05: MUTATE (PR06 PER-TRACK DSP & CONTINUOUS AUTOMATION)
              Left display shows animated PS1 2D radar, Filter/Drive telemetry & curve.
              Right control surface owns SPRING/HOLD, CENTER X/Y, CLR AUTO & X/Y stick.
              ================================================================= -->
@@ -664,11 +811,76 @@
           </div>
         </div>
 
+        <!-- =================================================================
+             MODE 06: PROJECT (DEDICATED FULL PAGE — RIGHT CONTROLS ONLY)
+             NEW, SAVE, LOAD, IMPORT .MMT, EXPORT .MMT, EXPORT WAV.
+             Left display shows project summary, dirty status, storage health & warnings.
+             ================================================================= -->
+        <div id="deck-PROJECT" class="deck-panel hidden flex-1 flex-col justify-between min-h-0 gap-1.5 font-mono-tech">
+          <input id="projectFileInput" type="file" accept=".mmt,.zip,application/zip,application/octet-stream" class="hidden" />
+
+          <!-- Row 1: Project Name Input + Dirty Pill + NEW -->
+          <div class="bg-[#16181c] border border-zinc-700 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-1.5 flex-1 min-w-0">
+              <span class="text-[9px] text-zinc-400 font-bold shrink-0">NAME</span>
+              <input id="projectNameInput" type="text" maxlength="48" value="Untitled Project" aria-label="Project name"
+                class="flex-1 min-w-0 bg-zinc-900 border border-zinc-600 focus:border-cyan-400 rounded-lg px-2 py-1 text-xs font-extrabold text-white focus:outline-none select-text" />
+            </div>
+            <span id="projectDirtyBadge" class="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 font-bold shrink-0">CLEAN</span>
+            <button id="btnProjNew" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-white px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer shrink-0">
+              + NEW
+            </button>
+          </div>
+
+          <!-- Non-Blocking Inline Confirmation Strip (Details & Warning shown on Left Display) -->
+          <div id="projectConfirmStrip" class="hidden bg-red-950/60 border border-red-400/70 rounded-xl px-2.5 py-1.5 items-center justify-between gap-2 shrink-0">
+            <span id="projectConfirmText" class="text-[10px] font-extrabold text-amber-300 truncate">CONFIRM ACTION?</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="btnProjConfirmYes" type="button" class="hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white px-3 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer">CONFIRM</button>
+              <button id="btnProjConfirmCancel" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-200 px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer">CANCEL</button>
+            </div>
+          </div>
+
+          <!-- Row 2: Core Project Actions (SAVE / SAVE AS / IMPORT .MMT / EXPORT .MMT / EXPORT WAV) -->
+          <div class="grid grid-cols-5 gap-1.5 shrink-0">
+            <button id="btnProjSave" type="button" class="hw-btn bg-[#27ae60] hover:bg-[#2ecc71] text-white py-2 px-1 rounded-xl text-[10px] font-extrabold cursor-pointer text-center">
+              SAVE LOCAL
+            </button>
+            <button id="btnProjSaveAs" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-white py-2 px-1 rounded-xl text-[10px] font-extrabold cursor-pointer text-center">
+              SAVE AS NEW
+            </button>
+            <button id="btnProjImportMmt" type="button" class="hw-btn bg-[#2f80ed] hover:bg-[#3d8ef8] text-white py-2 px-1 rounded-xl text-[10px] font-extrabold cursor-pointer text-center">
+              ↑ IMPORT .MMT
+            </button>
+            <button id="btnProjExportMmt" type="button" class="hw-btn bg-amber-500 hover:bg-amber-400 text-black py-2 px-1 rounded-xl text-[10px] font-extrabold cursor-pointer text-center">
+              ↓ EXPORT .MMT
+            </button>
+            <button id="btnProjExportWav" type="button" class="hw-btn bg-[#d93829] hover:bg-[#eb493a] text-white py-2 px-1 rounded-xl text-[10px] font-extrabold cursor-pointer text-center">
+              ♪ EXPORT WAV
+            </button>
+          </div>
+
+          <!-- Row 3: Local Saved Projects List (Paginated 4 per page — zero scrolling) -->
+          <div class="bg-[#16181c] border border-zinc-700/90 rounded-xl p-2 flex-1 flex flex-col justify-between min-h-0 gap-1">
+            <div class="flex items-center justify-between text-[9px] shrink-0">
+              <span class="text-cyan-300 font-extrabold">LOCAL SAVED PROJECTS (INDEXEDDB)</span>
+              <div class="flex items-center gap-1">
+                <button id="btnProjListPrev" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer">◀</button>
+                <span id="projListPageLabel" class="text-zinc-300 px-1 tabular-nums">1/1</span>
+                <button id="btnProjListNext" type="button" class="hw-btn bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer">▶</button>
+              </div>
+            </div>
+            <div id="projectSavedList" class="flex-1 flex flex-col gap-1 justify-start min-h-0">
+              <!-- Populated by JS: up to 4 saved local project rows -->
+            </div>
+          </div>
+        </div>
+
       </section>
 
       <!-- 3. RIGHT PERSISTENT PERFORMANCE CONSOLE:
               INNER-RIGHT: PERSISTENT RED X/Y JOYSTICK + SPRING/HOLD
-              OUTER-RIGHT: 7-TRACK SELECTOR (T1-T7) + TRANSPORT (PLAY/STOP/REC) -->
+              OUTER-RIGHT: 7-TRACK SELECTOR (T1-T7) + TRANSPORT (LOOP/CHAIN/SONG, CLICK, COUNT-IN, PLAY/STOP/REC) -->
       <footer class="flex items-stretch gap-2.5 shrink-0">
 
         <!-- Persistent Red PS1/Retro Analog X/Y Joystick (Relocated to Right Control Surface) -->
@@ -697,7 +909,7 @@
         </div>
 
         <!-- 7-Track Selector + Transport Stack (All on Right Control Surface) -->
-        <div class="flex-1 min-w-0 flex flex-col justify-between gap-2">
+        <div class="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
 
           <!-- 7 Track Selector Buttons (TRK 1 to TRK 7) -->
           <div class="bg-[#d8d1be] rounded-2xl px-2.5 py-1.5 border-2 border-[#b5ad96] flex flex-col justify-between">
@@ -710,20 +922,43 @@
             </div>
           </div>
 
-          <!-- Transport Bar (PLAY, STOP, LIVE REC, Q:ON/OFF, CLR AUTO) -->
-          <div class="charcoal-bay rounded-2xl px-2.5 py-1.5 flex flex-col justify-between text-white">
-            <div class="flex items-center justify-between text-[9px] font-mono-tech mb-1 px-0.5">
-              <div class="flex items-center gap-1.5">
-                <span id="transportLed" class="w-2 h-2 rounded-full bg-zinc-700"></span>
-                <span id="transportStatusLabel" class="font-bold text-zinc-300">STOPPED</span>
+          <!-- Transport Bar (LOOP/CHAIN/SONG, Metronome, Count-In, Q:ON/OFF, CLR AUTO, PLAY/STOP/REC) -->
+          <div class="charcoal-bay rounded-2xl px-2.5 py-1.5 flex flex-col justify-between text-white gap-1">
+            <div class="flex items-center justify-between gap-1.5 text-[9px] font-mono-tech px-0.5">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span id="transportLed" class="w-2 h-2 rounded-full bg-zinc-700 shrink-0"></span>
+                <span id="transportStatusLabel" class="font-bold text-zinc-300 truncate">STOPPED</span>
               </div>
-              <div class="flex items-center gap-2">
-                <button id="btnTransportQuantize" type="button" title="Toggle Live REC Quantize ON/OFF" class="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 text-[9px] font-extrabold cursor-pointer">
+
+              <!-- Persistent Playback Mode Selector (Available even while playing ChordMatiK) -->
+              <div class="flex items-center gap-0.5 bg-zinc-900 p-0.5 rounded-md border border-zinc-700 shrink-0" role="group" aria-label="Transport playback mode">
+                <button type="button" data-transport-mode="LOOP" class="tr-mode-btn px-1.5 py-0.5 rounded text-[8.5px] font-extrabold cursor-pointer">LOOP</button>
+                <button type="button" data-transport-mode="CHAIN" class="tr-mode-btn px-1.5 py-0.5 rounded text-[8.5px] font-extrabold cursor-pointer">CHAIN</button>
+                <button type="button" data-transport-mode="SONG" class="tr-mode-btn px-1.5 py-0.5 rounded text-[8.5px] font-extrabold cursor-pointer">SONG</button>
+              </div>
+
+              <div class="flex items-center gap-1 shrink-0">
+                <button id="btnTransportMetronome" type="button" title="Cycle Metronome: OFF / REC / ON" class="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-600 text-zinc-300 text-[8.5px] font-extrabold cursor-pointer">
+                  CLK:OFF
+                </button>
+                <button id="btnTransportCountIn" type="button" title="Toggle 1-Bar REC Count-In" class="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-600 text-zinc-300 text-[8.5px] font-extrabold cursor-pointer">
+                  CNT:OFF
+                </button>
+                <button id="btnTransportQuantize" type="button" title="Toggle Live REC Quantize ON/OFF" class="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 text-[8.5px] font-extrabold cursor-pointer">
                   Q:ON
                 </button>
-                <button id="btnFooterClrAuto" type="button" class="text-[9px] font-bold text-amber-300 hover:text-amber-200 underline cursor-pointer">
-                  CLR AUTO
+                <button id="btnFooterClrAuto" type="button" class="text-[8.5px] font-bold text-amber-300 hover:text-amber-200 underline cursor-pointer">
+                  CLR
                 </button>
+              </div>
+            </div>
+
+            <!-- Inline Chain Overdub Safety Strip (Appears only if user presses REC in CHAIN over occupied track scenes) -->
+            <div id="transportChainAuthStrip" class="hidden items-center justify-between gap-1.5 bg-amber-950/75 border border-amber-400/70 rounded-lg px-2 py-0.5 font-mono-tech text-[9px]">
+              <span id="transportChainAuthMsg" class="text-amber-200 font-bold truncate">CHAIN SCENES HAVE DATA ON ACTIVE TRK</span>
+              <div class="flex items-center gap-1 shrink-0">
+                <button id="btnTransportAuthChain" type="button" class="hw-btn bg-amber-400 text-black px-2 py-0.5 rounded font-extrabold cursor-pointer">AUTH &amp; REC</button>
+                <button id="btnTransportCancelAuth" type="button" class="hw-btn bg-zinc-700 text-zinc-200 px-1.5 py-0.5 rounded font-bold cursor-pointer">✕</button>
               </div>
             </div>
 

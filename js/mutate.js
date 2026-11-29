@@ -391,7 +391,10 @@ export function clearTrackAutomation(onAfterClear = onAutomationClearedCb) {
     touchWriteSession = null;
   }
 
-  clearTrackAutomationCurve(state.scenes[sceneIdx][trackIdx]);
+  const cleared = clearTrackAutomationCurve(state.scenes[sceneIdx][trackIdx]);
+  if (cleared) {
+    markProjectDirty();
+  }
 
   if (!isTrackLiveOverridden(trackIdx)) {
     state.joystick.trackLiveXY[trackIdx].x = 0;

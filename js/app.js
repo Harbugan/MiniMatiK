@@ -6,7 +6,7 @@
  * scene/BPM/audio controls, keyboard shortcuts, lifecycle cleanup, and
  * boots all feature modules.
  */
-import { state, DECK_MODES } from './state.js';
+import { state, DECK_MODES, markProjectDirty } from './state.js';
 import { formatSlotNumber } from './soundbank-state.js';
 import { playClick, sampleVoiceEngine, trackDspEngine, stopAllPerformanceAudio } from './audio.js';
 import { updateAllHUD, startPS1Display } from './display.js';
@@ -50,6 +50,8 @@ import {
   stopSamplePreview,
   cleanupSamplerResources
 } from './sampler.js';
+import { initSongScene, renderSongSceneUI } from './song-scene.js';
+import { initProject, renderProjectUI, refreshLocalProjectsList } from './project.js';
 
 export function switchDeckMode(idx) {
   state.modeIndex = (idx + DECK_MODES.length) % DECK_MODES.length;
@@ -66,16 +68,19 @@ export function switchDeckMode(idx) {
     }
   }
 
-  // 4-position rotary pointer angles
-  const angles = [-54, -18, 18, 54];
-  document.getElementById('modeRotaryDial').style.transform = `rotate(${angles[state.modeIndex]}deg)`;
+  // 6-position rotary pointer angles (exact order: SAMPLER, CHORDMATIK, SEQ, SONG, MUTATE, PROJECT)
+  const angles = [-65, -39, -13, 13, 39, 65];
+  const dialEl = document.getElementById('modeRotaryDial');
+  if (dialEl) {
+    dialEl.style.transform = `rotate(${angles[state.modeIndex] ?? 0}deg)`;
+  }
 
   document.querySelectorAll('.mode-tab').forEach(btn => {
     const active = btn.dataset.mode === modeName;
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
     btn.className = active
-      ? 'mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer bg-[#d93829] text-white shadow'
-      : 'mode-tab px-2 py-1 rounded-lg text-[11px] font-mono-tech font-bold cursor-pointer bg-zinc-800 text-zinc-400 hover:text-white';
+      ? 'mode-tab px-1 py-1 rounded-lg text-[9.5px] font-mono-tech font-bold cursor-pointer transition leading-tight text-center bg-[#d93829] text-white shadow'
+      : 'mode-tab px-1 py-1 rounded-lg text-[9.5px] font-mono-tech font-bold cursor-pointer transition leading-tight text-center bg-zinc-800 text-zinc-400 hover:text-white';
   });
 
   document.querySelectorAll('.deck-panel').forEach(panel => {
@@ -83,11 +88,18 @@ export function switchDeckMode(idx) {
     panel.classList.remove('flex');
   });
   const activePanel = document.getElementById(`deck-${modeName}`);
-  activePanel.classList.remove('hidden');
-  activePanel.classList.add('flex');
+  if (activePanel) {
+    activePanel.classList.remove('hidden');
+    activePanel.classList.add('flex');
+  }
 
   if (modeName === 'SEQ') {
     renderSequencerGrid();
+  } else if (modeName === 'SONG') {
+    renderSongSceneUI();
+  } else if (modeName === 'PROJECT') {
+    renderProjectUI();
+    refreshLocalProjectsList();
   }
 
   updateAllHUD();
@@ -128,6 +140,7 @@ export function renderTrackBar() {
     btn.addEventListener('click', () => {
       if (state.activeTrack === idx) {
         trk.muted = !trk.muted;
+        markProjectDirty();
         if (trk.muted) {
           sampleVoiceEngine.stopTrack(idx);
         }
@@ -142,6 +155,9 @@ export function renderTrackBar() {
       renderTrackBar();
       renderChordMatiKUI();
       renderSequencerGrid();
+      if (DECK_MODES[state.modeIndex] === 'SONG') {
+        renderSongSceneUI();
+      }
       if (state.sequencerUI.detailOpen) {
         renderNoteDetailOverlay();
       }
@@ -200,6 +216,7 @@ function bindGlobalControls() {
     state.sequencerUI.selectedEventId = null;
     playClick(clickFreq);
     renderSequencerGrid();
+    if (DECK_MODES[state.modeIndex] === 'SONG') renderSongSceneUI();
     if (state.sequencerUI.detailOpen) renderNoteDetailOverlay();
     updateAllHUD();
   };
@@ -213,9 +230,16 @@ function bindGlobalControls() {
     updateSequencerBpm(state.bpm + 5);
   });
 
-  // Keyboard shortcuts (Escape closes non-recording overlay; 1..7 & Space guarded while overlay/recording active)
+  // Keyboard shortcuts (guarded while typing in project name input or when overlays/recording active)
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+      if (e.key === 'Escape') {
+        document.activeElement.blur();
+      }
+      return;
+    }
     if (e.key === 'Escape') {
       if (state.samplerUI.overlayMode && !isSamplerBusy()) {
         closeSamplerOverlay();
@@ -240,6 +264,8 @@ function bindGlobalControls() {
   });
 
   window.addEventListener('keyup', (e) => {
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
     if (e.key >= '1' && e.key <= '7') {
       const deg = Number(e.key) - 1;
       releaseChordMatiKKey(deg);
@@ -268,7 +294,16 @@ function bootApp() {
     }
   });
   initChordMatiK();
-  initSequencer();
+  initSequencer({
+    onExternalSync: () => {
+      if (DECK_MODES[state.modeIndex] === 'SONG') {
+        renderSongSceneUI();
+      } else if (DECK_MODES[state.modeIndex] === 'PROJECT') {
+        renderProjectUI();
+      }
+    }
+  });
+  initSongScene();
   initMutate({
     onAutomationCleared: () => renderSequencerGrid(),
     onAutoStepRecorded: updateSequencerStepVisual,
@@ -276,12 +311,19 @@ function bootApp() {
     getEffectiveTrackXY: getEffectiveTrackMutateXY,
     onTrackDspHandoff: resyncTrackDspAutomation
   });
+  initProject({
+    onFullStateReplaced: () => {
+      renderTrackBar();
+    }
+  });
 
   renderTrackBar();
   renderSoundbankGrid();
   renderChordMatiKUI();
   renderSequencerGrid();
+  renderSongSceneUI();
   renderMutateConfigUI();
+  renderProjectUI();
   switchDeckMode(0);
   setJoystickPosition(0, 0, { applyDsp: false });
   startPS1Display({
