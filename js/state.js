@@ -14,7 +14,11 @@ import {
   NOTE_NAMES,
   STRUM_DEFAULT_MS
 } from './chordmatik-theory.js';
-import { createInitialScenes } from './sequencer-model.js';
+import { createInitialScenes, TRACK_COUNT } from './sequencer-model.js';
+import {
+  trackHasAutomation,
+  countTrackAutoCoveredSteps
+} from './mutate-automation.js';
 
 export const DECK_MODES = ['SAMPLER', 'CHORDMATIK', 'SEQ', 'MUTATE'];
 
@@ -99,14 +103,17 @@ export function createInitialState() {
       lastVoicingName: 'C MAJ'
     },
 
-    // Persistent Analog X/Y Joystick state
+    // Persistent Analog X/Y Joystick & PR06 Per-Track Mutator state
     joystick: {
-      x: 0, // -1 to +1
-      y: 0, // -1 to +1
+      x: 0, // -1 to +1 (effective displayed X for active track)
+      y: 0, // -1 to +1 (effective displayed Y for active track)
       isDragging: false,
       springReturn: true,
-      xTarget: 'FILTER CUTOFF',
-      yTarget: 'RESONANCE'
+      springReturning: false,
+      liveOverrideTrack: null, // null | 0..6 when dragging or spring-returning
+      xTarget: 'FILTER',
+      yTarget: 'DRIVE / BITCRUSH',
+      trackLiveXY: Array.from({ length: TRACK_COUNT }, () => ({ x: 0, y: 0 }))
     },
 
     visualPulse: 0,
@@ -121,9 +128,9 @@ export function getLoadedCount(appState = state) {
 }
 
 export function hasTrackAutomation(sceneIdx, trackIdx, appState = state) {
-  return appState.scenes[sceneIdx][trackIdx].some(st => st.autoX !== null || st.autoY !== null);
+  return trackHasAutomation(appState.scenes[sceneIdx]?.[trackIdx]);
 }
 
 export function countTrackAutoSteps(sceneIdx, trackIdx, appState = state) {
-  return appState.scenes[sceneIdx][trackIdx].filter(st => st.autoX !== null || st.autoY !== null).length;
+  return countTrackAutoCoveredSteps(appState.scenes[sceneIdx]?.[trackIdx]);
 }

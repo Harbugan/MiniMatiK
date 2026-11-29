@@ -578,14 +578,15 @@
         </div>
 
         <!-- =================================================================
-             MODE 04: MUTATE (CONFIGURE X/Y JOYSTICK TARGETS & AUTOMATION)
-             Left display shows 2D live X/Y radar, targets & 16-step auto map.
+             MODE 04: MUTATE (PR06 PER-TRACK DSP & CONTINUOUS AUTOMATION)
+             Left display shows animated PS1 2D radar, Filter/Drive telemetry & curve.
+             Right control surface owns SPRING/HOLD, CENTER X/Y, CLR AUTO & X/Y stick.
              ================================================================= -->
         <div id="deck-MUTATE" class="deck-panel hidden flex-1 flex-col justify-between min-h-0 gap-2">
           <div class="flex items-center justify-between gap-2 shrink-0">
             <div class="font-mono-tech text-xs">
-              <span class="text-amber-300 font-bold">ANALOG STICK ROUTING</span>
-              <span class="font-jp text-[10px] text-zinc-400 ml-1">ミューテーター設定</span>
+              <span class="text-amber-300 font-bold">PER-TRACK MUTATOR DSP</span>
+              <span class="font-jp text-[10px] text-zinc-400 ml-1">ミューテーター</span>
             </div>
             <div class="flex items-center gap-1.5">
               <button id="btnMutateCenter" type="button" class="hw-btn bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-[10px] font-mono-tech font-bold px-2.5 py-1 rounded-lg cursor-pointer">
@@ -598,29 +599,67 @@
           </div>
 
           <div class="grid grid-cols-2 gap-3 my-auto">
-            <!-- X-Axis Target Selector -->
-            <div class="bg-[#16181c] p-3 rounded-xl border border-zinc-700">
-              <div class="text-[10px] font-mono-tech text-cyan-300 font-bold mb-2">X-AXIS TARGET (HORIZONTAL)</div>
-              <div class="flex flex-col gap-2" id="xTargetGroup">
-                <button type="button" data-x-target="FILTER CUTOFF" class="x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">FILTER CUTOFF</button>
-                <button type="button" data-x-target="BITCRUSH" class="x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">BITCRUSH</button>
-                <button type="button" data-x-target="PITCH WARP" class="x-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">PITCH WARP</button>
+            <!-- Fixed PR06 X-Axis Mapping: Filter -->
+            <div id="xTargetGroup" class="bg-[#16181c] p-3 rounded-xl border border-cyan-500/40 flex flex-col justify-between gap-2">
+              <div>
+                <div class="text-[10px] font-mono-tech text-cyan-300 font-bold">X-AXIS (HORIZONTAL)</div>
+                <div class="text-sm font-display-jp font-bold text-white tracking-wider mt-1">FILTER SWEEP</div>
+              </div>
+              <div class="font-mono-tech text-[10px] text-zinc-300 flex flex-col gap-1">
+                <div class="flex justify-between">
+                  <span class="text-cyan-300 font-bold">◀ LEFT</span>
+                  <span>LOW-PASS (140Hz)</span>
+                </div>
+                <div class="flex justify-between text-zinc-400">
+                  <span>● CENTER</span>
+                  <span>OPEN / NEUTRAL</span>
+                </div>
+                <div class="flex justify-between">
+                  <span class="text-cyan-300 font-bold">▶ RIGHT</span>
+                  <span>HIGH-PASS (4.6kHz)</span>
+                </div>
               </div>
             </div>
 
-            <!-- Y-Axis Target Selector -->
-            <div class="bg-[#16181c] p-3 rounded-xl border border-zinc-700">
-              <div class="text-[10px] font-mono-tech text-amber-300 font-bold mb-2">Y-AXIS TARGET (VERTICAL)</div>
-              <div class="flex flex-col gap-2" id="yTargetGroup">
-                <button type="button" data-y-target="RESONANCE" class="y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">RESONANCE</button>
-                <button type="button" data-y-target="STUTTER" class="y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">STUTTER</button>
-                <button type="button" data-y-target="DELAY / SPACE" class="y-target-btn hw-btn text-left px-2.5 py-2 rounded-lg font-mono-tech text-xs font-bold cursor-pointer">DELAY / SPACE</button>
+            <!-- Fixed PR06 Y-Axis Mapping: Drive / Bitcrush -->
+            <div id="yTargetGroup" class="bg-[#16181c] p-3 rounded-xl border border-amber-500/40 flex flex-col justify-between gap-2">
+              <div>
+                <div class="text-[10px] font-mono-tech text-amber-300 font-bold">Y-AXIS (VERTICAL)</div>
+                <div class="text-sm font-display-jp font-bold text-white tracking-wider mt-1">DRIVE / BITCRUSH</div>
+              </div>
+              <div class="font-mono-tech text-[10px] text-zinc-300 flex flex-col gap-1">
+                <div class="flex justify-between">
+                  <span class="text-amber-300 font-bold">▲ UP</span>
+                  <span>DRIVE + GRIT</span>
+                </div>
+                <div class="flex justify-between text-zinc-400">
+                  <span>● CENTER</span>
+                  <span>CLEAN / DRY</span>
+                </div>
+                <div class="flex justify-between">
+                  <span class="text-orange-300 font-bold">▼ DOWN</span>
+                  <span>LO-FI BITCRUSH</span>
+                </div>
               </div>
             </div>
           </div>
 
+          <!-- Right-Side Stick Behavior Strip (SPRING / HOLD + Touch-Write Status) -->
+          <div class="bg-[#16181c] border border-zinc-700/90 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 font-mono-tech shrink-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[9px] text-zinc-400 font-bold">STICK MODE:</span>
+              <button id="btnMutateModeSpring" type="button" class="hw-btn px-2.5 py-1.5 rounded-lg font-mono-tech text-[10px] font-extrabold cursor-pointer bg-cyan-500 text-black">
+                SPRING
+              </button>
+              <button id="btnMutateModeHold" type="button" class="hw-btn px-2.5 py-1.5 rounded-lg font-mono-tech text-[10px] font-bold cursor-pointer bg-zinc-800 text-zinc-300 hover:bg-zinc-700 border border-zinc-700">
+                HOLD
+              </button>
+            </div>
+            <span class="text-[9px] text-zinc-400 truncate">TOUCH-WRITE OVERDUB ON <strong class="text-red-400">PLAY + REC</strong></span>
+          </div>
+
           <div class="pt-1.5 border-t border-zinc-800 flex items-center justify-between text-[10px] font-mono-tech text-zinc-400 shrink-0">
-            <span>USE X/Y STICK BELOW DURING <strong class="text-red-400">PLAY + REC</strong> TO RECORD MOTION</span>
+            <span>PER-TRACK DSP ONLY · RECORDED CURVES REPLAY ON AUDIO CLOCK</span>
             <span id="autoStepCountLabel" class="text-emerald-400 font-bold">AUTO STEPS: 0/16</span>
           </div>
         </div>

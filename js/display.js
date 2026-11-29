@@ -38,6 +38,12 @@ import {
   formatMidiNote,
   isSceneEmpty
 } from './sequencer-model.js';
+import {
+  stepHasAutomation,
+  getTrackAutomationPoints,
+  countTrackAutoPoints
+} from './mutate-automation.js';
+import { formatDspReadout } from './track-dsp-engine.js';
 
 const POLY_VERTS = [
   [0, 1.4, 0],
@@ -104,6 +110,19 @@ let lastWaveformColor = null;
 let lastWaveformPreviewing = null;
 let lastOverviewPlayhead = -1;
 let lastMutatePlayhead = -1;
+
+// Passive PS1 Mutator 2D radar state (pre-allocated, zero per-frame heap churn)
+const RADAR_TRAIL_LEN = 14;
+const radarTrail = Array.from({ length: RADAR_TRAIL_LEN }, () => ({ x: 0, y: 0 }));
+let radarTrailHead = 0;
+let radarTrailTrack = -1;
+let radarTrailScene = -1;
+let radarCachedCanvas = null;
+let radarCachedCtx = null;
+
+// Optional read-only visual replay hooks wired from js/app.js
+let getActiveTrackEffectiveXYCb = null;
+let onReplayVisualXYCb = null;
 
 function getEl(id) {
   let el = domCache.get(id);
@@ -172,7 +191,7 @@ function summarizeScene(sceneIndex) {
         totalEvents += step.events.length;
         trackHasData = true;
       }
-      if (step.autoX !== null || step.autoY !== null) {
+      if (stepHasAutomation(step)) {
         autoSteps++;
         trackHasData = true;
       }
@@ -296,7 +315,7 @@ function setGridPlayheadStep(gridRefs, stepIdx) {
 function computeOverviewCellClass(scene, t, s, { compact }) {
   const step = migrateStep(scene[t][s], s);
   const count = step.events.length;
-  const hasAuto = step.autoX !== null || step.autoY !== null;
+  const hasAuto = stepHasAutomation(step);
   const isActiveTrk = t === state.activeTrack;
   const isSelStep = !compact && isActiveTrk && state.sequencerUI.selectedStep === s;
 
@@ -341,8 +360,10 @@ function resetPanelMount(panel, key) {
   lastWaveformPreviewing = null;
   lastOverviewPlayhead = -1;
   lastMutatePlayhead = -1;
+  radarCachedCanvas = null;
+  radarCachedCtx = null;
   domCache.delete('leftXyReadout');
-  domCache.delete('leftXyRadarDot');
+  domCache.delete('leftXyRadarCanvas');
   domCache.delete('leftRecordTimer');
   panel.textContent = '';
 }
@@ -969,33 +990,177 @@ function renderLeftSequencerContext(panel) {
   }
 }
 
+function resetRadarTrail(x = 0, y = 0) {
+  for (let i = 0; i < RADAR_TRAIL_LEN; i++) {
+    radarTrail[i].x = x;
+    radarTrail[i].y = y;
+  }
+  radarTrailHead = 0;
+}
+
+function drawPS1MutateRadar(canvas, nx, ny, timeSec, sourceTag = 'neutral') {
+  if (!canvas) return;
+  if (canvas !== radarCachedCanvas) {
+    radarCachedCanvas = canvas;
+    radarCachedCtx = canvas.getContext('2d');
+  }
+  const ctx = radarCachedCtx;
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const maxR = Math.min(cx, cy) - 15;
+
+  if (radarTrailTrack !== state.activeTrack || radarTrailScene !== state.currentScene) {
+    radarTrailTrack = state.activeTrack;
+    radarTrailScene = state.currentScene;
+    resetRadarTrail(nx, ny);
+  }
+
+  // Record cursor sample into pre-allocated ring buffer
+  radarTrail[radarTrailHead].x = nx;
+  radarTrail[radarTrailHead].y = ny;
+  radarTrailHead = (radarTrailHead + 1) % RADAR_TRAIL_LEN;
+
+  const isRecTouch = state.isPlaying && state.isRecording && (state.joystick.isDragging || state.joystick.springReturning);
+  const isReplay = sourceTag === 'auto' && state.isPlaying && !state.joystick.isDragging;
+
+  // 1. Deep CRT radar background
+  ctx.fillStyle = isRecTouch ? '#1b080a' : '#060c18';
+  ctx.fillRect(0, 0, w, h);
+
+  // 2. Concentric polar rings & pixel crosshairs
+  ctx.strokeStyle = isRecTouch ? 'rgba(239, 68, 68, 0.28)' : 'rgba(56, 189, 248, 0.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+  ctx.arc(cx, cy, maxR * 0.62, 0, Math.PI * 2);
+  ctx.arc(cx, cy, maxR * 0.26, 0, Math.PI * 2);
+  ctx.moveTo(cx - maxR, cy);
+  ctx.lineTo(cx + maxR, cy);
+  ctx.moveTo(cx, cy - maxR);
+  ctx.lineTo(cx, cy + maxR);
+  ctx.stroke();
+
+  // 3. Subtle PS1 rotating radar sweep beam
+  const sweepSpeed = state.isPlaying ? (state.bpm / 55) : 0.75;
+  const sweepAngle = (timeSec * sweepSpeed) % (Math.PI * 2);
+  ctx.fillStyle = isRecTouch
+    ? 'rgba(239, 68, 68, 0.14)'
+    : (isReplay ? 'rgba(52, 211, 153, 0.12)' : 'rgba(56, 189, 248, 0.11)');
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, maxR, sweepAngle - 0.42, sweepAngle);
+  ctx.closePath();
+  ctx.fill();
+
+  // 4. Recorded continuous automation curve path for active track/scene
+  const trackSteps = state.scenes[state.currentScene]?.[state.activeTrack];
+  const autoPoints = trackSteps ? getTrackAutomationPoints(trackSteps) : [];
+  if (autoPoints.length > 1) {
+    ctx.strokeStyle = isRecTouch ? 'rgba(251, 191, 36, 0.55)' : 'rgba(52, 211, 153, 0.58)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const stepStride = autoPoints.length > 96 ? Math.ceil(autoPoints.length / 96) : 1;
+    for (let i = 0; i < autoPoints.length; i += stepStride) {
+      const p = autoPoints[i];
+      const px = cx + p.x * maxR;
+      const py = cy - p.y * maxR;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    const lastP = autoPoints[autoPoints.length - 1];
+    ctx.lineTo(cx + lastP.x * maxR, cy - lastP.y * maxR);
+    ctx.stroke();
+  } else if (autoPoints.length === 1) {
+    const p = autoPoints[0];
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.7)';
+    ctx.fillRect(Math.round(cx + p.x * maxR) - 2, Math.round(cy - p.y * maxR) - 2, 4, 4);
+  }
+
+  // 5. Phosphor motion afterglow trail
+  const trailRgb = isRecTouch
+    ? '239, 68, 68'
+    : (isReplay ? '52, 211, 153' : '242, 153, 74');
+  for (let i = 1; i < RADAR_TRAIL_LEN; i++) {
+    const idx = (radarTrailHead + i) % RADAR_TRAIL_LEN;
+    const prevIdx = (radarTrailHead + i - 1) % RADAR_TRAIL_LEN;
+    const alpha = (i / RADAR_TRAIL_LEN) * 0.65;
+    ctx.strokeStyle = `rgba(${trailRgb}, ${alpha.toFixed(2)})`;
+    ctx.lineWidth = 1 + (i / RADAR_TRAIL_LEN) * 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + radarTrail[prevIdx].x * maxR, cy - radarTrail[prevIdx].y * maxR);
+    ctx.lineTo(cx + radarTrail[idx].x * maxR, cy - radarTrail[idx].y * maxR);
+    ctx.stroke();
+  }
+
+  // 6. Active vector line + live/replayed cursor blip
+  const dotX = Math.round(cx + nx * maxR);
+  const dotY = Math.round(cy - ny * maxR);
+  ctx.strokeStyle = `rgba(${trailRgb}, 0.55)`;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(dotX, dotY);
+  ctx.stroke();
+
+  ctx.fillStyle = isRecTouch ? '#ef4444' : (isReplay ? '#34d399' : '#f2994a');
+  ctx.beginPath();
+  ctx.arc(dotX, dotY, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  // 7. Compact cardinal axis labels (inset cleanly from rounded bezel)
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+  ctx.font = 'bold 8px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('DRV', cx, 10);
+  ctx.fillText('BIT', cx, h - 4);
+  ctx.textAlign = 'left';
+  ctx.fillText('LP', 3, cy - 3);
+  ctx.textAlign = 'right';
+  ctx.fillText('HP', w - 3, cy - 3);
+}
+
 function mountMutateView(panel) {
   resetPanelMount(panel, 'mutate');
   panel.innerHTML = `
-    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1">
-      <span class="font-extrabold text-amber-300">MUTATOR // LIVE X/Y MONITOR</span>
-      <span data-ref="modeBadge" class="text-cyan-300 font-bold"></span>
+    <div class="flex items-center justify-between text-[10px] border-b border-zinc-800 pb-1 gap-1">
+      <span data-ref="panelTitle" class="font-extrabold text-amber-300 truncate">MUTATOR // RADAR</span>
+      <span data-ref="modeBadge" class="text-cyan-300 font-bold shrink-0"></span>
     </div>
 
-    <div class="flex items-center gap-3 my-auto">
+    <div class="flex items-center gap-2.5 my-auto">
       <div class="xy-radar-screen">
-        <div class="absolute inset-x-1 top-1/2 h-[1px] bg-cyan-400/25"></div>
-        <div class="absolute inset-y-1 left-1/2 w-[1px] bg-cyan-400/25"></div>
-        <div id="leftXyRadarDot" data-ref="radarDot" class="xy-radar-dot"></div>
+        <canvas id="leftXyRadarCanvas" data-ref="radarCanvas" width="128" height="128" class="xy-radar-canvas"></canvas>
       </div>
 
       <div class="flex-1 min-w-0 flex flex-col gap-1.5 text-[10px]">
-        <div class="bg-black/55 border border-zinc-800 rounded px-2 py-1">
-          <div class="text-[8px] text-zinc-500">COORDINATES</div>
-          <div id="leftXyReadout" data-ref="xyReadout" class="font-extrabold text-white tabular-nums"></div>
+        <div class="bg-black/55 border border-zinc-800 rounded px-2 py-1 flex items-center justify-between gap-1">
+          <div id="leftXyReadout" data-ref="xyReadout" class="font-extrabold text-white tabular-nums text-[10px]"></div>
+          <span data-ref="sourceBadge" class="text-[8px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-extrabold shrink-0">CLEAN</span>
         </div>
         <div class="bg-black/55 border border-cyan-500/30 rounded px-2 py-1">
-          <div class="text-[8px] text-cyan-400">X-AXIS TARGET</div>
-          <div data-ref="xTarget" class="font-bold text-white truncate"></div>
+          <div class="flex items-center justify-between text-[8px]">
+            <span class="text-cyan-400 font-bold">X · FILTER</span>
+            <span data-ref="xValue" class="font-extrabold text-white truncate">OPEN</span>
+          </div>
+          <div class="h-1.5 bg-zinc-900 rounded-full overflow-hidden mt-1">
+            <div data-ref="xBarFill" class="h-full bg-cyan-400 rounded-full" style="width: 0%;"></div>
+          </div>
         </div>
         <div class="bg-black/55 border border-amber-500/30 rounded px-2 py-1">
-          <div class="text-[8px] text-amber-300">Y-AXIS TARGET</div>
-          <div data-ref="yTarget" class="font-bold text-white truncate"></div>
+          <div class="flex items-center justify-between text-[8px]">
+            <span class="text-amber-300 font-bold">Y · DRV/BIT</span>
+            <span data-ref="yValue" class="font-extrabold text-white truncate">CLEAN</span>
+          </div>
+          <div class="h-1.5 bg-zinc-900 rounded-full overflow-hidden mt-1">
+            <div data-ref="yBarFill" class="h-full bg-amber-400 rounded-full" style="width: 0%;"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -1015,16 +1180,21 @@ function mountMutateView(panel) {
   for (let i = 0; i < STEP_COUNT; i++) {
     const cell = document.createElement('span');
     cell.dataset.step = String(i);
-    cell.className = 'mutate-auto-cell h-2.5 rounded-[2px] bg-zinc-800';
+    cell.dataset.hasAuto = '0';
+    cell.className = 'mutate-auto-cell h-2.5 rounded-[2px]';
     autoBar.appendChild(cell);
     autoCells.push(cell);
   }
   panelRefs = {
+    panelTitle: panel.querySelector('[data-ref="panelTitle"]'),
     modeBadge: panel.querySelector('[data-ref="modeBadge"]'),
-    radarDot: panel.querySelector('[data-ref="radarDot"]'),
+    radarCanvas: panel.querySelector('[data-ref="radarCanvas"]'),
     xyReadout: panel.querySelector('[data-ref="xyReadout"]'),
-    xTarget: panel.querySelector('[data-ref="xTarget"]'),
-    yTarget: panel.querySelector('[data-ref="yTarget"]'),
+    sourceBadge: panel.querySelector('[data-ref="sourceBadge"]'),
+    xValue: panel.querySelector('[data-ref="xValue"]'),
+    xBarFill: panel.querySelector('[data-ref="xBarFill"]'),
+    yValue: panel.querySelector('[data-ref="yValue"]'),
+    yBarFill: panel.querySelector('[data-ref="yBarFill"]'),
     autoHeader: panel.querySelector('[data-ref="autoHeader"]'),
     autoCount: panel.querySelector('[data-ref="autoCount"]'),
     autoBar,
@@ -1032,11 +1202,12 @@ function mountMutateView(panel) {
   };
 }
 
-function computeMutateAutoCellClass(stepData) {
-  const hasAuto = stepData.autoX !== null || stepData.autoY !== null;
-  return hasAuto
-    ? 'mutate-auto-cell h-2.5 rounded-[2px] bg-emerald-400'
-    : 'mutate-auto-cell h-2.5 rounded-[2px] bg-zinc-800';
+function setMutateAutoCellFlag(cell, stepData) {
+  if (!cell) return;
+  const val = stepHasAutomation(stepData) ? '1' : '0';
+  if (cell.dataset.hasAuto !== val) {
+    cell.dataset.hasAuto = val;
+  }
 }
 
 function setMutatePlayheadStep(autoBar, stepIdx) {
@@ -1047,29 +1218,74 @@ function setMutatePlayheadStep(autoBar, stepIdx) {
   }
 }
 
+function syncMutateTelemetryReadouts(nx, ny, sourceTag = null) {
+  if (activePanelKey !== 'mutate' || !panelRefs) return;
+  const xStr = (nx >= 0 ? '+' : '') + nx.toFixed(2);
+  const yStr = (ny >= 0 ? '+' : '') + ny.toFixed(2);
+  const info = formatDspReadout(nx, ny);
+
+  setText(panelRefs.xyReadout, `X:${xStr} Y:${yStr}`);
+  setText(panelRefs.xValue, info.filterLabel);
+  setText(panelRefs.yValue, info.driveLabel);
+
+  if (panelRefs.xBarFill) {
+    const wStr = `${info.filterPct}%`;
+    if (panelRefs.xBarFill.style.width !== wStr) {
+      panelRefs.xBarFill.style.width = wStr;
+    }
+  }
+  if (panelRefs.yBarFill) {
+    const wStr = `${info.yPct}%`;
+    if (panelRefs.yBarFill.style.width !== wStr) {
+      panelRefs.yBarFill.style.width = wStr;
+    }
+  }
+
+  let badgeText = 'CLEAN';
+  let badgeData = 'clean';
+  if (state.isPlaying && state.isRecording && (state.joystick.isDragging || state.joystick.springReturning)) {
+    badgeText = 'REC ●';
+    badgeData = 'rec';
+  } else if (state.joystick.isDragging) {
+    badgeText = 'LIVE';
+    badgeData = 'live';
+  } else if (sourceTag === 'auto' && state.isPlaying) {
+    badgeText = 'AUTO';
+    badgeData = 'auto';
+  } else if (!state.joystick.springReturn && !info.isNeutral) {
+    badgeText = 'HOLD';
+    badgeData = 'hold';
+  } else if (!info.isNeutral) {
+    badgeText = 'ACTIVE';
+    badgeData = 'live';
+  }
+  setText(panelRefs.sourceBadge, badgeText);
+  if (panelRefs.sourceBadge && panelRefs.sourceBadge.dataset.state !== badgeData) {
+    panelRefs.sourceBadge.dataset.state = badgeData;
+  }
+}
+
 function renderLeftMutateContext(panel) {
   if (activePanelKey !== 'mutate') mountMutateView(panel);
 
   const j = state.joystick;
   const autoCount = countTrackAutoSteps(state.currentScene, state.activeTrack);
+  const pointCount = countTrackAutoPoints(state.scenes[state.currentScene][state.activeTrack]);
   const steps = state.scenes[state.currentScene][state.activeTrack];
-  const xStr = (j.x >= 0 ? '+' : '') + j.x.toFixed(2);
-  const yStr = (j.y >= 0 ? '+' : '') + j.y.toFixed(2);
+  const scnStr = String(state.currentScene + 1).padStart(2, '0');
 
-  setText(panelRefs.modeBadge, j.springReturn ? 'SPRING RETURN' : 'HOLD POSITION');
-  setText(panelRefs.xyReadout, `X:${xStr} Y:${yStr}`);
-  const maxRadarPx = 36;
-  const transform = `translate(${(j.x * maxRadarPx).toFixed(1)}px, ${(-j.y * maxRadarPx).toFixed(1)}px)`;
-  if (panelRefs.radarDot && panelRefs.radarDot.style.transform !== transform) {
-    panelRefs.radarDot.style.transform = transform;
-  }
-  setText(panelRefs.xTarget, j.xTarget);
-  setText(panelRefs.yTarget, j.yTarget);
-  setText(panelRefs.autoHeader, `TRK ${state.activeTrack + 1} · SCN ${String(state.currentScene + 1).padStart(2, '0')} AUTOMATION`);
-  setText(panelRefs.autoCount, `${autoCount}/16 STEPS`);
+  setText(panelRefs.panelTitle, `MUTATOR // TRK ${state.activeTrack + 1} · SCN ${scnStr}`);
+  setText(panelRefs.modeBadge, j.springReturn ? 'SPRING' : 'HOLD');
+
+  const sourceTag = (state.isPlaying && autoCount > 0 && !j.isDragging) ? 'auto' : (j.isDragging ? 'live' : 'neutral');
+  syncMutateTelemetryReadouts(j.x, j.y, sourceTag);
+  drawPS1MutateRadar(panelRefs.radarCanvas, j.x, j.y, performance.now() * 0.001, sourceTag);
+
+  setText(panelRefs.autoHeader, `TRK ${state.activeTrack + 1} · SCN ${scnStr} CURVE`);
+  setText(panelRefs.autoCount, `${autoCount}/16 ST · ${pointCount} PTS`);
 
   for (let i = 0; i < STEP_COUNT; i++) {
-    setClass(panelRefs.autoCells[i], computeMutateAutoCellClass(steps[i]));
+    setMutateAutoCellFlag(panelRefs.autoCells[i], steps[i]);
   }
   const curPlayhead = state.isPlaying ? state.currentStep : -1;
   setMutatePlayheadStep(panelRefs.autoBar, curPlayhead);
@@ -1195,56 +1411,53 @@ export function updateVisualStepHUD({ stepIndex, sceneIndex, autoChanged = false
 
     if (autoChanged && curStep >= 0 && curStep < STEP_COUNT) {
       const steps = state.scenes[curScene][state.activeTrack];
-      setClass(panelRefs.autoCells[curStep], computeMutateAutoCellClass(steps[curStep]));
+      setMutateAutoCellFlag(panelRefs.autoCells[curStep], steps[curStep]);
       const autoCount = countTrackAutoSteps(curScene, state.activeTrack);
-      setText(panelRefs.autoCount, `${autoCount}/16 STEPS`);
+      const pointCount = countTrackAutoPoints(steps);
+      setText(panelRefs.autoCount, `${autoCount}/16 ST · ${pointCount} PTS`);
     }
   }
 }
 
 /**
  * Lightweight 60fps X/Y visual update called during active joystick dragging
- * without rebuilding left-display DOM.
+ * or audio-clock replay without rebuilding left-display DOM.
  */
-export function syncLiveJoystickReadout(nx, ny) {
+export function syncLiveJoystickReadout(nx, ny, sourceTag = null) {
   const xStr = (nx >= 0 ? '+' : '') + nx.toFixed(2);
   const yStr = (ny >= 0 ? '+' : '') + ny.toFixed(2);
 
   setText(getEl('hudXyReadout'), `${xStr} / ${yStr}`);
 
   if (activePanelKey === 'mutate' && panelRefs) {
-    setText(panelRefs.xyReadout, `X:${xStr} Y:${yStr}`);
-    if (panelRefs.radarDot) {
-      const maxRadarPx = 36;
-      const transform = `translate(${(nx * maxRadarPx).toFixed(1)}px, ${(-ny * maxRadarPx).toFixed(1)}px)`;
-      if (panelRefs.radarDot.style.transform !== transform) {
-        panelRefs.radarDot.style.transform = transform;
-      }
-    }
+    syncMutateTelemetryReadouts(nx, ny, sourceTag);
   }
 }
 
 /**
  * Lightweight live automation recording sync during PLAY + REC joystick drag.
- * Updates only the recorded step cell and count — never rebuilds DOM.
+ * Updates only the recorded step cell and count via data attributes — never rebuilds DOM.
  */
 export function syncLiveAutoStep(stepIndex, newlyRecorded = false) {
   const curScene = state.currentScene;
   const curTrack = state.activeTrack;
   if (stepIndex < 0 || stepIndex >= STEP_COUNT) return;
 
+  const steps = state.scenes[curScene]?.[curTrack];
+  if (!steps) return;
+
   if (newlyRecorded) {
     const autoCount = countTrackAutoSteps(curScene, curTrack);
     updateAutoStatusBadges(autoCount);
     if (activePanelKey === 'mutate' && panelRefs) {
-      setText(panelRefs.autoCount, `${autoCount}/16 STEPS`);
+      const pointCount = countTrackAutoPoints(steps);
+      setText(panelRefs.autoCount, `${autoCount}/16 ST · ${pointCount} PTS`);
     }
   }
 
   if (activePanelKey === 'mutate' && panelRefs) {
     if (newlyRecorded) {
-      const stepData = state.scenes[curScene][curTrack][stepIndex];
-      setClass(panelRefs.autoCells[stepIndex], computeMutateAutoCellClass(stepData));
+      setMutateAutoCellFlag(panelRefs.autoCells[stepIndex], steps[stepIndex]);
     }
   } else if (activePanelKey === 'seq:overview' && panelRefs) {
     if (newlyRecorded && state.queuedScene === null) {
@@ -1254,10 +1467,10 @@ export function syncLiveAutoStep(stepIndex, newlyRecorded = false) {
       );
     }
     if (stepIndex === state.sequencerUI.selectedStep) {
-      const stepObj = state.scenes[curScene][curTrack][stepIndex];
+      const stepObj = steps[stepIndex];
       setText(
         panelRefs.autoTag,
-        (stepObj.autoX !== null || stepObj.autoY !== null)
+        stepHasAutomation(stepObj)
           ? `XY(${stepObj.autoX?.toFixed(1) ?? '0'},${stepObj.autoY?.toFixed(1) ?? '0'})`
           : 'NO AUTO'
       );
@@ -1430,8 +1643,25 @@ function animatePS1Display(nowMs) {
   state.visualPulse *= Math.pow(0.89, dtNorm);
   if (state.visualPulse < 0.001) state.visualPulse = 0;
 
-  const jx = state.joystick.x;
-  const jy = state.joystick.y;
+  let jx = state.joystick.x;
+  let jy = state.joystick.y;
+  let xySource = state.joystick.isDragging ? 'live' : 'neutral';
+
+  if (typeof getActiveTrackEffectiveXYCb === 'function') {
+    const eff = getActiveTrackEffectiveXYCb(state.activeTrack);
+    if (eff) {
+      jx = eff.x;
+      jy = eff.y;
+      xySource = eff.source;
+      if (state.isPlaying && !state.joystick.isDragging && !state.joystick.springReturning) {
+        if (typeof onReplayVisualXYCb === 'function') {
+          onReplayVisualXYCb(jx, jy);
+        }
+        syncLiveJoystickReadout(jx, jy, xySource);
+      }
+    }
+  }
+
   const joyMag = Math.min(1, Math.hypot(jx, jy));
 
   // 1. 90s Japanese PS1 Horizon Gradient (cached)
@@ -1559,10 +1789,21 @@ function animatePS1Display(nowMs) {
     }
   }
 
+  // 5. Passive 2D PS1 Mutator Radar (rendered only when Mutate left panel is active)
+  if (activePanelKey === 'mutate' && panelRefs && panelRefs.radarCanvas) {
+    drawPS1MutateRadar(panelRefs.radarCanvas, jx, jy, t, xySource);
+  }
+
   requestAnimationFrame(animatePS1Display);
 }
 
-export function startPS1Display() {
+export function startPS1Display({ getActiveTrackEffectiveXY, onReplayVisualXY } = {}) {
+  if (typeof getActiveTrackEffectiveXY === 'function') {
+    getActiveTrackEffectiveXYCb = getActiveTrackEffectiveXY;
+  }
+  if (typeof onReplayVisualXY === 'function') {
+    onReplayVisualXYCb = onReplayVisualXY;
+  }
   ps1Canvas = document.getElementById('ps1Canvas');
   if (!ps1Canvas) return;
   ps1Ctx = ps1Canvas.getContext('2d');

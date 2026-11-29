@@ -8,12 +8,15 @@
 import { state } from './state.js';
 import { createAudioContextManager } from './sample-decoder.js';
 import { createSampleVoiceEngine } from './sample-voice-engine.js';
+import { createTrackDspEngine } from './track-dsp-engine.js';
 
 export const audioCtxManager = createAudioContextManager();
+export const trackDspEngine = createTrackDspEngine(audioCtxManager);
 
 export const sampleVoiceEngine = createSampleVoiceEngine(audioCtxManager, {
   getBpm: () => state.bpm,
   isAudioEnabled: () => state.audioEnabled,
+  getTrackDestination: (trackIndex, ctx) => trackDspEngine.getTrackInputNode(trackIndex, ctx),
   onAudioActivity: () => {
     state.visualPulse = 1.0;
   }
